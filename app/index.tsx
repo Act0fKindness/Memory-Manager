@@ -491,7 +491,21 @@ function NativeGalleryScreen() {
           loading && assets.length > 0 ? (
             <View style={styles.loadingMore}>
               <ActivityIndicator size="small" color={Colors.primary} />
-              <Text style={styles.loadingMoreText}>Loading more...</Text>
+              <View style={styles.loadingMoreInfo}>
+                <Text style={styles.loadingMoreText}>
+                  Loading media... {assets.length}{totalCount > 0 ? ` of ${totalCount}` : ""}
+                </Text>
+                {totalCount > 0 && (
+                  <View style={styles.progressBarBg}>
+                    <View
+                      style={[
+                        styles.progressBarFill,
+                        { width: `${Math.min((assets.length / totalCount) * 100, 100)}%` as any },
+                      ]}
+                    />
+                  </View>
+                )}
+              </View>
             </View>
           ) : null
         }
@@ -624,11 +638,27 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 16,
-    gap: 8,
+    paddingHorizontal: 24,
+    gap: 12,
+  },
+  loadingMoreInfo: {
+    flex: 1,
+    gap: 6,
   },
   loadingMoreText: {
-    fontFamily: "Inter_400Regular",
+    fontFamily: "Inter_500Medium",
     fontSize: 13,
     color: Colors.textSecondary,
+  },
+  progressBarBg: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.surfaceHighlight,
+    overflow: "hidden" as const,
+  },
+  progressBarFill: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.primary,
   },
 });
