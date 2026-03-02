@@ -69,7 +69,9 @@ export default function MediaThumbnail({
       )}
 
       <View style={styles.sizeLabel}>
-        <Text style={styles.sizeText}>{formatFileSize(asset.fileSize)}</Text>
+        <Text style={styles.sizeText}>
+          {asset.fileSize > 0 ? formatFileSize(asset.fileSize) : "..."}
+        </Text>
       </View>
 
       {selectMode && (

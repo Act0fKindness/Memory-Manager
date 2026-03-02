@@ -19,7 +19,8 @@ import Colors from "@/constants/colors";
 import {
   MediaFilter,
   MediaAssetInfo,
-  fetchMediaAssets,
+  fetchMediaPage,
+  enrichAssetsWithSize,
   deleteAssets,
   formatFileSize,
 } from "@/lib/media";
@@ -102,8 +103,6 @@ function NativeGalleryScreen() {
   const [assets, setAssets] = useState<MediaAssetInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [endCursor, setEndCursor] = useState<string | undefined>(undefined);
-  const [hasNextPage, setHasNextPage] = useState(true);
   const [totalCount, setTotalCount] = useState(0);
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [selectMode, setSelectMode] = useState(false);
@@ -112,6 +111,9 @@ function NativeGalleryScreen() {
   const [initialLoaded, setInitialLoaded] = useState(false);
 
   const loadedRef = useRef(false);
+  const loadingRef = useRef(false);
+  const endCursorRef = useRef<string | undefined>(undefined);
+  const hasNextPageRef = useRef(true);
 
   const itemSize = (width - 2 * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
 
@@ -144,50 +146,107 @@ function NativeGalleryScreen() {
 
   const loadAssets = useCallback(
     async (reset = false) => {
-      if (loading) return;
-      if (!reset && !hasNextPage) return;
+      if (loadingRef.current) return;
+      if (!reset && !hasNextPageRef.current) return;
 
+      loadingRef.current = true;
       setLoading(true);
       try {
-        const cursor = reset ? undefined : endCursor;
-        const result = await fetchMediaAssets("all", cursor, 80);
+        const cursor = reset ? undefined : endCursorRef.current;
+        const page = await fetchMediaPage("all", cursor, 100);
+
+        endCursorRef.current = page.endCursor;
+        hasNextPageRef.current = page.hasNextPage;
+        setTotalCount(page.totalCount);
+
+        const basicAssets: MediaAssetInfo[] = page.assets.map((a) => ({
+          id: a.id,
+          uri: a.uri,
+          filename: a.filename,
+          mediaType: a.mediaType,
+          width: a.width,
+          height: a.height,
+          duration: a.duration,
+          creationTime: a.creationTime,
+          modificationTime: a.modificationTime,
+          fileSize: 0,
+        }));
 
         if (reset) {
-          setAssets(result.assets);
+          setAssets(basicAssets);
         } else {
           setAssets((prev) => {
             const existingIds = new Set(prev.map((a) => a.id));
-            const newAssets = result.assets.filter(
+            const newAssets = basicAssets.filter(
               (a) => !existingIds.has(a.id)
             );
             return [...prev, ...newAssets];
           });
         }
 
-        setEndCursor(result.endCursor);
-        setHasNextPage(result.hasNextPage);
-        setTotalCount(result.totalCount);
         setInitialLoaded(true);
+
+        enrichAssetsWithSize(page.assets, 5).then((enriched) => {
+          setAssets((prev) => {
+            const sizeMap = new Map(enriched.map((e) => [e.id, e.fileSize]));
+            return prev.map((a) => {
+              const size = sizeMap.get(a.id);
+              if (size !== undefined && size > 0) {
+                return { ...a, fileSize: size };
+              }
+              return a;
+            });
+          });
+        });
       } catch (err) {
         console.error("Failed to load assets:", err);
       } finally {
+        loadingRef.current = false;
         setLoading(false);
       }
     },
-    [loading, hasNextPage, endCursor]
+    []
   );
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    setEndCursor(undefined);
-    setHasNextPage(true);
+    endCursorRef.current = undefined;
+    hasNextPageRef.current = true;
 
     try {
-      const result = await fetchMediaAssets("all", undefined, 80);
-      setAssets(result.assets);
-      setEndCursor(result.endCursor);
-      setHasNextPage(result.hasNextPage);
-      setTotalCount(result.totalCount);
+      const page = await fetchMediaPage("all", undefined, 100);
+
+      endCursorRef.current = page.endCursor;
+      hasNextPageRef.current = page.hasNextPage;
+      setTotalCount(page.totalCount);
+
+      const basicAssets: MediaAssetInfo[] = page.assets.map((a) => ({
+        id: a.id,
+        uri: a.uri,
+        filename: a.filename,
+        mediaType: a.mediaType,
+        width: a.width,
+        height: a.height,
+        duration: a.duration,
+        creationTime: a.creationTime,
+        modificationTime: a.modificationTime,
+        fileSize: 0,
+      }));
+
+      setAssets(basicAssets);
+
+      enrichAssetsWithSize(page.assets, 5).then((enriched) => {
+        setAssets((prev) => {
+          const sizeMap = new Map(enriched.map((e) => [e.id, e.fileSize]));
+          return prev.map((a) => {
+            const size = sizeMap.get(a.id);
+            if (size !== undefined && size > 0) {
+              return { ...a, fileSize: size };
+            }
+            return a;
+          });
+        });
+      });
     } catch (err) {
       console.error("Failed to refresh:", err);
     } finally {
@@ -199,21 +258,16 @@ function NativeGalleryScreen() {
     const result = await requestPermission();
     if (result?.granted && !loadedRef.current) {
       loadedRef.current = true;
-      const data = await fetchMediaAssets("all", undefined, 80);
-      setAssets(data.assets);
-      setEndCursor(data.endCursor);
-      setHasNextPage(data.hasNextPage);
-      setTotalCount(data.totalCount);
-      setInitialLoaded(true);
+      loadAssets(true);
     }
-  }, [requestPermission]);
+  }, [requestPermission, loadAssets]);
 
   React.useEffect(() => {
     if (permission?.granted && !loadedRef.current) {
       loadedRef.current = true;
       loadAssets(true);
     }
-  }, [permission?.granted]);
+  }, [permission?.granted, loadAssets]);
 
   const handleThumbnailPress = useCallback(
     (asset: MediaAssetInfo) => {
@@ -456,13 +510,15 @@ function NativeGalleryScreen() {
             colors={[Colors.primary]}
           />
         }
-        scrollEnabled={filteredAssets.length > 0}
+        ListFooterComponent={
+          loading && assets.length > 0 ? (
+            <View style={styles.loadingMore}>
+              <ActivityIndicator size="small" color={Colors.primary} />
+              <Text style={styles.loadingMoreText}>Loading more...</Text>
+            </View>
+          ) : null
+        }
         showsVerticalScrollIndicator={false}
-        getItemLayout={(_data, index) => ({
-          length: itemSize,
-          offset: itemSize * Math.floor(index / NUM_COLUMNS),
-          index,
-        })}
         removeClippedSubviews={Platform.OS !== "web"}
         maxToRenderPerBatch={30}
         windowSize={10}
@@ -585,5 +641,17 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
     fontSize: 16,
     color: Colors.text,
+  },
+  loadingMore: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 16,
+    gap: 8,
+  },
+  loadingMoreText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 13,
+    color: Colors.textSecondary,
   },
 });
