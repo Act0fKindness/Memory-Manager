@@ -19,13 +19,16 @@ import Colors from "@/constants/colors";
 import {
   MediaFilter,
   MediaAssetInfo,
+  SortOption,
   fetchMediaPage,
   enrichAssetsWithSize,
   deleteAssets,
   formatFileSize,
+  sortAssets,
 } from "@/lib/media";
 import MediaThumbnail from "@/components/MediaThumbnail";
 import FilterBar from "@/components/FilterBar";
+import SortBar from "@/components/SortBar";
 import SelectionBar from "@/components/SelectionBar";
 import StorageSummary from "@/components/StorageSummary";
 import PermissionScreen from "@/components/PermissionScreen";
@@ -105,6 +108,7 @@ function NativeGalleryScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
   const [filter, setFilter] = useState<MediaFilter>("all");
+  const [sortBy, setSortBy] = useState<SortOption>("newest");
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
@@ -138,11 +142,14 @@ function NativeGalleryScreen() {
   );
 
   const filteredAssets = useMemo(() => {
-    if (filter === "all") return assets;
-    return assets.filter((a) =>
-      filter === "photo" ? a.mediaType === "photo" : a.mediaType === "video"
-    );
-  }, [assets, filter]);
+    let result = assets;
+    if (filter !== "all") {
+      result = result.filter((a) =>
+        filter === "photo" ? a.mediaType === "photo" : a.mediaType === "video"
+      );
+    }
+    return sortAssets(result, sortBy);
+  }, [assets, filter, sortBy]);
 
   const loadAssets = useCallback(
     async (reset = false) => {
@@ -402,6 +409,10 @@ function NativeGalleryScreen() {
 
   const keyExtractor = (item: MediaAssetInfo) => item.id;
 
+  const handleSortChange = useCallback((newSort: SortOption) => {
+    setSortBy(newSort);
+  }, []);
+
   const ListHeader = () => (
     <View>
       <StorageSummary
@@ -419,6 +430,7 @@ function NativeGalleryScreen() {
           video: videoCount,
         }}
       />
+      <SortBar activeSort={sortBy} onSortChange={handleSortChange} />
       {selectMode && (
         <View style={styles.selectModeHeader}>
           <Ionicons name="checkmark-circle" size={16} color={Colors.primary} />

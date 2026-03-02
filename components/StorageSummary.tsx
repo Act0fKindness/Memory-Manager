@@ -20,8 +20,12 @@ export default function StorageSummary({
   return (
     <View style={styles.container}>
       <View style={styles.mainStat}>
-        <Text style={styles.totalSize}>{formatFileSize(totalSize)}</Text>
-        <Text style={styles.totalLabel}>total storage used</Text>
+        <Text style={styles.totalSize}>
+          {totalSize > 0 ? formatFileSize(totalSize) : "Calculating..."}
+        </Text>
+        <Text style={styles.totalLabel}>
+          {totalSize > 0 ? "total storage used" : "computing file sizes"}
+        </Text>
       </View>
 
       <View style={styles.statsRow}>

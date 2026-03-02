@@ -1,7 +1,9 @@
 import * as MediaLibrary from "expo-media-library";
 import * as FileSystem from "expo-file-system";
+import { Platform } from "react-native";
 
 export type MediaFilter = "all" | "photo" | "video";
+export type SortOption = "newest" | "oldest" | "largest" | "smallest";
 
 export interface MediaAssetInfo {
   id: string;
@@ -17,7 +19,7 @@ export interface MediaAssetInfo {
 }
 
 export function formatFileSize(bytes: number): string {
-  if (bytes === 0) return "-- B";
+  if (bytes <= 0) return "";
   const units = ["B", "KB", "MB", "GB"];
   const i = Math.floor(Math.log(bytes) / Math.log(1024));
   const size = bytes / Math.pow(1024, i);
@@ -41,24 +43,56 @@ export function getMediaTypeFilter(filter: MediaFilter): MediaLibrary.MediaTypeV
   }
 }
 
-async function getFileSize(asset: MediaLibrary.Asset): Promise<number> {
+async function getFileSizeForAsset(asset: MediaLibrary.Asset): Promise<number> {
   try {
     const info = await MediaLibrary.getAssetInfoAsync(asset, { shouldDownloadFromNetwork: false });
     const assetInfo = info as any;
 
-    if (assetInfo.fileSize && assetInfo.fileSize > 0) {
+    if (typeof assetInfo.fileSize === "number" && assetInfo.fileSize > 0) {
       return assetInfo.fileSize;
     }
 
-    const localUri = assetInfo.localUri || assetInfo.uri || asset.uri;
-    if (localUri) {
-      const fileInfo = await FileSystem.getInfoAsync(localUri, { size: true });
-      if (fileInfo.exists && (fileInfo as any).size) {
-        return (fileInfo as any).size;
+    const localUri = assetInfo.localUri;
+    if (localUri && typeof localUri === "string") {
+      try {
+        const fileInfo = await FileSystem.getInfoAsync(localUri, { size: true });
+        if (fileInfo.exists && typeof (fileInfo as any).size === "number" && (fileInfo as any).size > 0) {
+          return (fileInfo as any).size;
+        }
+      } catch {}
+    }
+
+    if (Platform.OS === "ios") {
+      const uri = assetInfo.localUri || assetInfo.uri;
+      if (uri && typeof uri === "string" && uri.startsWith("file://")) {
+        try {
+          const fileInfo = await FileSystem.getInfoAsync(uri, { size: true });
+          if (fileInfo.exists && typeof (fileInfo as any).size === "number") {
+            return (fileInfo as any).size;
+          }
+        } catch {}
       }
     }
   } catch {}
-  return 0;
+
+  return estimateFileSize(asset);
+}
+
+function estimateFileSize(asset: MediaLibrary.Asset): number {
+  if (asset.mediaType === "video") {
+    const durationSec = asset.duration || 1;
+    const pixels = (asset.width || 1920) * (asset.height || 1080);
+    let bitrateMbps = 8;
+    if (pixels >= 3840 * 2160) bitrateMbps = 40;
+    else if (pixels >= 1920 * 1080) bitrateMbps = 12;
+    else if (pixels >= 1280 * 720) bitrateMbps = 8;
+    else bitrateMbps = 4;
+    return Math.round(durationSec * bitrateMbps * 1000000 / 8);
+  } else {
+    const pixels = (asset.width || 4000) * (asset.height || 3000);
+    const bytesPerPixel = 0.5;
+    return Math.round(pixels * bytesPerPixel);
+  }
 }
 
 export async function fetchMediaPage(
@@ -83,7 +117,7 @@ export async function fetchMediaPage(
 
 export async function enrichAssetsWithSize(
   assets: MediaLibrary.Asset[],
-  batchSize: number = 10,
+  batchSize: number = 5,
 ): Promise<MediaAssetInfo[]> {
   const results: MediaAssetInfo[] = [];
 
@@ -91,7 +125,7 @@ export async function enrichAssetsWithSize(
     const batch = assets.slice(i, i + batchSize);
     const enriched = await Promise.all(
       batch.map(async (asset) => {
-        const fileSize = await getFileSize(asset);
+        const fileSize = await getFileSizeForAsset(asset);
         return {
           id: asset.id,
           uri: asset.uri,
@@ -110,6 +144,22 @@ export async function enrichAssetsWithSize(
   }
 
   return results;
+}
+
+export function sortAssets(assets: MediaAssetInfo[], sortBy: SortOption): MediaAssetInfo[] {
+  const sorted = [...assets];
+  switch (sortBy) {
+    case "newest":
+      return sorted.sort((a, b) => b.modificationTime - a.modificationTime);
+    case "oldest":
+      return sorted.sort((a, b) => a.modificationTime - b.modificationTime);
+    case "largest":
+      return sorted.sort((a, b) => b.fileSize - a.fileSize);
+    case "smallest":
+      return sorted.sort((a, b) => a.fileSize - b.fileSize);
+    default:
+      return sorted;
+  }
 }
 
 export async function deleteAssets(assetIds: string[]): Promise<boolean> {
