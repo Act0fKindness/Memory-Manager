@@ -1,5 +1,4 @@
 import * as MediaLibrary from "expo-media-library";
-import * as FileSystem from "expo-file-system";
 import { Platform } from "react-native";
 
 export type MediaFilter = "all" | "photo" | "video";
@@ -43,42 +42,7 @@ export function getMediaTypeFilter(filter: MediaFilter): MediaLibrary.MediaTypeV
   }
 }
 
-async function getFileSizeForAsset(asset: MediaLibrary.Asset): Promise<number> {
-  try {
-    const info = await MediaLibrary.getAssetInfoAsync(asset, { shouldDownloadFromNetwork: false });
-    const assetInfo = info as any;
-
-    if (typeof assetInfo.fileSize === "number" && assetInfo.fileSize > 0) {
-      return assetInfo.fileSize;
-    }
-
-    const localUri = assetInfo.localUri;
-    if (localUri && typeof localUri === "string") {
-      try {
-        const fileInfo = await FileSystem.getInfoAsync(localUri, { size: true });
-        if (fileInfo.exists && typeof (fileInfo as any).size === "number" && (fileInfo as any).size > 0) {
-          return (fileInfo as any).size;
-        }
-      } catch {}
-    }
-
-    if (Platform.OS === "ios") {
-      const uri = assetInfo.localUri || assetInfo.uri;
-      if (uri && typeof uri === "string" && uri.startsWith("file://")) {
-        try {
-          const fileInfo = await FileSystem.getInfoAsync(uri, { size: true });
-          if (fileInfo.exists && typeof (fileInfo as any).size === "number") {
-            return (fileInfo as any).size;
-          }
-        } catch {}
-      }
-    }
-  } catch {}
-
-  return estimateFileSize(asset);
-}
-
-function estimateFileSize(asset: MediaLibrary.Asset): number {
+export function estimateFileSize(asset: { mediaType: string; width: number; height: number; duration: number }): number {
   if (asset.mediaType === "video") {
     const durationSec = asset.duration || 1;
     const pixels = (asset.width || 1920) * (asset.height || 1080);
@@ -92,6 +56,33 @@ function estimateFileSize(asset: MediaLibrary.Asset): number {
     const pixels = (asset.width || 4000) * (asset.height || 3000);
     const bytesPerPixel = 0.5;
     return Math.round(pixels * bytesPerPixel);
+  }
+}
+
+async function getFileSizeForAsset(asset: MediaLibrary.Asset): Promise<number> {
+  try {
+    const info = await MediaLibrary.getAssetInfoAsync(asset, { shouldDownloadFromNetwork: false });
+    const assetInfo = info as any;
+
+    if (typeof assetInfo.fileSize === "number" && assetInfo.fileSize > 0) {
+      return assetInfo.fileSize;
+    }
+  } catch {}
+
+  return estimateFileSize(asset);
+}
+
+export async function enrichAssetsOneByOne(
+  assets: MediaLibrary.Asset[],
+  onProgress: (enrichedId: string, fileSize: number, index: number) => void,
+  abortSignal?: { aborted: boolean },
+): Promise<void> {
+  for (let i = 0; i < assets.length; i++) {
+    if (abortSignal?.aborted) return;
+    try {
+      const fileSize = await getFileSizeForAsset(assets[i]);
+      onProgress(assets[i].id, fileSize, i);
+    } catch {}
   }
 }
 
@@ -113,37 +104,6 @@ export async function fetchMediaPage(
     hasNextPage: result.hasNextPage,
     totalCount: result.totalCount,
   };
-}
-
-export async function enrichAssetsWithSize(
-  assets: MediaLibrary.Asset[],
-  batchSize: number = 5,
-): Promise<MediaAssetInfo[]> {
-  const results: MediaAssetInfo[] = [];
-
-  for (let i = 0; i < assets.length; i += batchSize) {
-    const batch = assets.slice(i, i + batchSize);
-    const enriched = await Promise.all(
-      batch.map(async (asset) => {
-        const fileSize = await getFileSizeForAsset(asset);
-        return {
-          id: asset.id,
-          uri: asset.uri,
-          filename: asset.filename,
-          mediaType: asset.mediaType,
-          width: asset.width,
-          height: asset.height,
-          duration: asset.duration,
-          creationTime: asset.creationTime,
-          modificationTime: asset.modificationTime,
-          fileSize,
-        };
-      })
-    );
-    results.push(...enriched);
-  }
-
-  return results;
 }
 
 export function sortAssets(assets: MediaAssetInfo[], sortBy: SortOption): MediaAssetInfo[] {

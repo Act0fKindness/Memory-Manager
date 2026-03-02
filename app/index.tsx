@@ -21,7 +21,8 @@ import {
   MediaAssetInfo,
   SortOption,
   fetchMediaPage,
-  enrichAssetsWithSize,
+  enrichAssetsOneByOne,
+  estimateFileSize,
   deleteAssets,
   formatFileSize,
   sortAssets,
@@ -113,9 +114,14 @@ function NativeGalleryScreen() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [initialLoaded, setInitialLoaded] = useState(false);
+  const [calculatingSizes, setCalculatingSizes] = useState(false);
+  const [sizeProgress, setSizeProgress] = useState(0);
+  const [sizesTotal, setSizesTotal] = useState(0);
 
   const loadedRef = useRef(false);
   const loadingRef = useRef(false);
+  const rawAssetsRef = useRef<MediaLibrary.Asset[]>([]);
+  const enrichAbortRef = useRef<{ aborted: boolean }>({ aborted: false });
 
   const itemSize = (width - 2 * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
 
@@ -154,16 +160,20 @@ function NativeGalleryScreen() {
       if (loadingRef.current) return;
       loadingRef.current = true;
       setLoading(true);
+      enrichAbortRef.current.aborted = true;
+      enrichAbortRef.current = { aborted: false };
+      rawAssetsRef.current = [];
 
       try {
         let cursor: string | undefined = undefined;
         let hasMore = true;
         let isFirst = true;
+        const allRawAssets: MediaLibrary.Asset[] = [];
 
         while (hasMore) {
           const page = await fetchMediaPage("all", cursor, 200);
 
-          const basicAssets: MediaAssetInfo[] = page.assets.map((a) => ({
+          const assetsWithEstimates: MediaAssetInfo[] = page.assets.map((a) => ({
             id: a.id,
             uri: a.uri,
             filename: a.filename,
@@ -173,43 +183,59 @@ function NativeGalleryScreen() {
             duration: a.duration,
             creationTime: a.creationTime,
             modificationTime: a.modificationTime,
-            fileSize: 0,
+            fileSize: estimateFileSize(a),
           }));
 
+          allRawAssets.push(...page.assets);
+
           if (isFirst) {
-            setAssets(basicAssets);
+            setAssets(assetsWithEstimates);
             setTotalCount(page.totalCount);
             setInitialLoaded(true);
             isFirst = false;
           } else {
             setAssets((prev) => {
               const existingIds = new Set(prev.map((a) => a.id));
-              const newItems = basicAssets.filter((a) => !existingIds.has(a.id));
+              const newItems = assetsWithEstimates.filter((a) => !existingIds.has(a.id));
               return [...prev, ...newItems];
             });
           }
 
-          enrichAssetsWithSize(page.assets, 5).then((enriched) => {
-            setAssets((prev) => {
-              const sizeMap = new Map(enriched.map((e) => [e.id, e.fileSize]));
-              return prev.map((a) => {
-                const size = sizeMap.get(a.id);
-                if (size !== undefined && size > 0) {
-                  return { ...a, fileSize: size };
-                }
-                return a;
-              });
-            });
-          });
-
           cursor = page.endCursor;
           hasMore = page.hasNextPage;
         }
-      } catch (err) {
-        console.error("Failed to load assets:", err);
-      } finally {
+
+        rawAssetsRef.current = allRawAssets;
         loadingRef.current = false;
         setLoading(false);
+
+        setCalculatingSizes(true);
+        setSizeProgress(0);
+        setSizesTotal(allRawAssets.length);
+
+        const abort = enrichAbortRef.current;
+        await enrichAssetsOneByOne(
+          allRawAssets,
+          (id, fileSize, index) => {
+            if (abort.aborted) return;
+            setAssets((prev) =>
+              prev.map((a) => (a.id === id && fileSize > 0 ? { ...a, fileSize } : a))
+            );
+            if ((index + 1) % 10 === 0 || index === allRawAssets.length - 1) {
+              setSizeProgress(index + 1);
+            }
+          },
+          abort,
+        );
+
+        if (!abort.aborted) {
+          setCalculatingSizes(false);
+        }
+      } catch (err) {
+        console.error("Failed to load assets:", err);
+        loadingRef.current = false;
+        setLoading(false);
+        setCalculatingSizes(false);
       }
     },
     []
@@ -526,6 +552,27 @@ function NativeGalleryScreen() {
         />
       )}
 
+      {calculatingSizes && (
+        <View style={styles.calculatingBanner}>
+          <ActivityIndicator size="small" color={Colors.primary} />
+          <View style={styles.calculatingInfo}>
+            <Text style={styles.calculatingText}>
+              Calculating exact sizes... {sizeProgress}{sizesTotal > 0 ? ` / ${sizesTotal}` : ""}
+            </Text>
+            {sizesTotal > 0 && (
+              <View style={styles.calcProgressBarBg}>
+                <View
+                  style={[
+                    styles.calcProgressBarFill,
+                    { width: `${Math.min((sizeProgress / sizesTotal) * 100, 100)}%` as any },
+                  ]}
+                />
+              </View>
+            )}
+          </View>
+        </View>
+      )}
+
       {deleting && (
         <View style={styles.deletingOverlay}>
           <View style={styles.deletingBox}>
@@ -658,6 +705,40 @@ const styles = StyleSheet.create({
   },
   progressBarFill: {
     height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.primary,
+  },
+  calculatingBanner: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(11, 20, 38, 0.95)",
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    gap: 12,
+    borderTopWidth: 1,
+    borderTopColor: Colors.surfaceHighlight,
+  },
+  calculatingInfo: {
+    flex: 1,
+    gap: 5,
+  },
+  calculatingText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  calcProgressBarBg: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: Colors.surfaceHighlight,
+    overflow: "hidden" as const,
+  },
+  calcProgressBarFill: {
+    height: 3,
     borderRadius: 2,
     backgroundColor: Colors.primary,
   },
