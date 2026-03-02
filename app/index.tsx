@@ -374,6 +374,10 @@ function NativeGalleryScreen() {
     [selectMode]
   );
 
+  const handleSortChange = useCallback((newSort: SortOption) => {
+    setSortBy(newSort);
+  }, []);
+
   if (!permission) {
     return (
       <View style={styles.loadingContainer}>
@@ -408,10 +412,6 @@ function NativeGalleryScreen() {
   );
 
   const keyExtractor = (item: MediaAssetInfo) => item.id;
-
-  const handleSortChange = useCallback((newSort: SortOption) => {
-    setSortBy(newSort);
-  }, []);
 
   const ListHeader = () => (
     <View>
