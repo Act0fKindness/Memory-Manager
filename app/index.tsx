@@ -116,8 +116,6 @@ function NativeGalleryScreen() {
 
   const loadedRef = useRef(false);
   const loadingRef = useRef(false);
-  const endCursorRef = useRef<string | undefined>(undefined);
-  const hasNextPageRef = useRef(true);
 
   const itemSize = (width - 2 * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
 
@@ -151,60 +149,62 @@ function NativeGalleryScreen() {
     return sortAssets(result, sortBy);
   }, [assets, filter, sortBy]);
 
-  const loadAssets = useCallback(
-    async (reset = false) => {
+  const loadAllAssets = useCallback(
+    async () => {
       if (loadingRef.current) return;
-      if (!reset && !hasNextPageRef.current) return;
-
       loadingRef.current = true;
       setLoading(true);
+
       try {
-        const cursor = reset ? undefined : endCursorRef.current;
-        const page = await fetchMediaPage("all", cursor, 100);
+        let cursor: string | undefined = undefined;
+        let hasMore = true;
+        let isFirst = true;
 
-        endCursorRef.current = page.endCursor;
-        hasNextPageRef.current = page.hasNextPage;
-        setTotalCount(page.totalCount);
+        while (hasMore) {
+          const page = await fetchMediaPage("all", cursor, 200);
 
-        const basicAssets: MediaAssetInfo[] = page.assets.map((a) => ({
-          id: a.id,
-          uri: a.uri,
-          filename: a.filename,
-          mediaType: a.mediaType,
-          width: a.width,
-          height: a.height,
-          duration: a.duration,
-          creationTime: a.creationTime,
-          modificationTime: a.modificationTime,
-          fileSize: 0,
-        }));
+          const basicAssets: MediaAssetInfo[] = page.assets.map((a) => ({
+            id: a.id,
+            uri: a.uri,
+            filename: a.filename,
+            mediaType: a.mediaType,
+            width: a.width,
+            height: a.height,
+            duration: a.duration,
+            creationTime: a.creationTime,
+            modificationTime: a.modificationTime,
+            fileSize: 0,
+          }));
 
-        if (reset) {
-          setAssets(basicAssets);
-        } else {
-          setAssets((prev) => {
-            const existingIds = new Set(prev.map((a) => a.id));
-            const newAssets = basicAssets.filter(
-              (a) => !existingIds.has(a.id)
-            );
-            return [...prev, ...newAssets];
-          });
-        }
+          if (isFirst) {
+            setAssets(basicAssets);
+            setTotalCount(page.totalCount);
+            setInitialLoaded(true);
+            isFirst = false;
+          } else {
+            setAssets((prev) => {
+              const existingIds = new Set(prev.map((a) => a.id));
+              const newItems = basicAssets.filter((a) => !existingIds.has(a.id));
+              return [...prev, ...newItems];
+            });
+          }
 
-        setInitialLoaded(true);
-
-        enrichAssetsWithSize(page.assets, 5).then((enriched) => {
-          setAssets((prev) => {
-            const sizeMap = new Map(enriched.map((e) => [e.id, e.fileSize]));
-            return prev.map((a) => {
-              const size = sizeMap.get(a.id);
-              if (size !== undefined && size > 0) {
-                return { ...a, fileSize: size };
-              }
-              return a;
+          enrichAssetsWithSize(page.assets, 5).then((enriched) => {
+            setAssets((prev) => {
+              const sizeMap = new Map(enriched.map((e) => [e.id, e.fileSize]));
+              return prev.map((a) => {
+                const size = sizeMap.get(a.id);
+                if (size !== undefined && size > 0) {
+                  return { ...a, fileSize: size };
+                }
+                return a;
+              });
             });
           });
-        });
+
+          cursor = page.endCursor;
+          hasMore = page.hasNextPage;
+        }
       } catch (err) {
         console.error("Failed to load assets:", err);
       } finally {
@@ -217,64 +217,31 @@ function NativeGalleryScreen() {
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    endCursorRef.current = undefined;
-    hasNextPageRef.current = true;
+    loadingRef.current = false;
 
     try {
-      const page = await fetchMediaPage("all", undefined, 100);
-
-      endCursorRef.current = page.endCursor;
-      hasNextPageRef.current = page.hasNextPage;
-      setTotalCount(page.totalCount);
-
-      const basicAssets: MediaAssetInfo[] = page.assets.map((a) => ({
-        id: a.id,
-        uri: a.uri,
-        filename: a.filename,
-        mediaType: a.mediaType,
-        width: a.width,
-        height: a.height,
-        duration: a.duration,
-        creationTime: a.creationTime,
-        modificationTime: a.modificationTime,
-        fileSize: 0,
-      }));
-
-      setAssets(basicAssets);
-
-      enrichAssetsWithSize(page.assets, 5).then((enriched) => {
-        setAssets((prev) => {
-          const sizeMap = new Map(enriched.map((e) => [e.id, e.fileSize]));
-          return prev.map((a) => {
-            const size = sizeMap.get(a.id);
-            if (size !== undefined && size > 0) {
-              return { ...a, fileSize: size };
-            }
-            return a;
-          });
-        });
-      });
+      await loadAllAssets();
     } catch (err) {
       console.error("Failed to refresh:", err);
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [loadAllAssets]);
 
   const handlePermissionGranted = useCallback(async () => {
     const result = await requestPermission();
     if (result?.granted && !loadedRef.current) {
       loadedRef.current = true;
-      loadAssets(true);
+      loadAllAssets();
     }
-  }, [requestPermission, loadAssets]);
+  }, [requestPermission, loadAllAssets]);
 
   React.useEffect(() => {
     if (permission?.granted && !loadedRef.current) {
       loadedRef.current = true;
-      loadAssets(true);
+      loadAllAssets();
     }
-  }, [permission?.granted, loadAssets]);
+  }, [permission?.granted, loadAllAssets]);
 
   const handleThumbnailPress = useCallback(
     (asset: MediaAssetInfo) => {
@@ -512,8 +479,6 @@ function NativeGalleryScreen() {
                 : 20 + Math.max(insets.bottom, 16),
           },
         ]}
-        onEndReached={() => loadAssets(false)}
-        onEndReachedThreshold={0.5}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
