@@ -99,7 +99,7 @@ export default function MediaViewer({ asset, onClose }: MediaViewerProps) {
 }
 
 function VideoPlayerView({ uri, width, height }: { uri: string; width: number; height: number }) {
-  const player = useVideoPlayer(uri, (p) => {
+  const player = useVideoPlayer({ uri }, (p) => {
     p.play();
   });
 
