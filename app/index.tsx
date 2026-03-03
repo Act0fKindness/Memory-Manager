@@ -30,6 +30,7 @@ import MediaThumbnail from "@/components/MediaThumbnail";
 import SortBar from "@/components/SortBar";
 import SelectionBar from "@/components/SelectionBar";
 import StorageSummary from "@/components/StorageSummary";
+import MediaViewer from "@/components/MediaViewer";
 import PermissionScreen from "@/components/PermissionScreen";
 
 const NUM_COLUMNS = 3;
@@ -112,6 +113,7 @@ function NativeGalleryScreen() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [initialLoaded, setInitialLoaded] = useState(false);
+  const [viewingAsset, setViewingAsset] = useState<MediaAssetInfo | null>(null);
 
   const loadedRef = useRef(false);
   const loadingRef = useRef(false);
@@ -244,6 +246,8 @@ function NativeGalleryScreen() {
           }
           return next;
         });
+      } else {
+        setViewingAsset(asset);
       }
     },
     [selectMode]
@@ -512,6 +516,13 @@ function NativeGalleryScreen() {
             <Text style={styles.deletingText}>Deleting...</Text>
           </View>
         </View>
+      )}
+
+      {viewingAsset && (
+        <MediaViewer
+          asset={viewingAsset}
+          onClose={() => setViewingAsset(null)}
+        />
       )}
     </View>
   );
