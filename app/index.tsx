@@ -522,6 +522,23 @@ function NativeGalleryScreen() {
         <MediaViewer
           asset={viewingAsset}
           onClose={() => setViewingAsset(null)}
+          onDelete={async (asset) => {
+            try {
+              const success = await deleteAssets([asset.id]);
+              if (success) {
+                setAssets((prev) => prev.filter((a) => a.id !== asset.id));
+                setTotalCount((prev) => prev - 1);
+                setViewingAsset(null);
+                if (Platform.OS !== "web") {
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                }
+              } else {
+                Alert.alert("Error", "Could not delete this file. It may have already been removed.");
+              }
+            } catch {
+              Alert.alert("Error", "Something went wrong while deleting.");
+            }
+          }}
         />
       )}
     </View>
