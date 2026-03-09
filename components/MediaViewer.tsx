@@ -172,7 +172,6 @@ const MediaPage = React.memo(function MediaPage({ item, index, width, height }: 
 
 function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo; width: number; height: number; isActive: boolean }) {
   const [videoUri, setVideoUri] = React.useState<string | null>(null);
-  const [error, setError] = React.useState(false);
 
   React.useEffect(() => {
     let mounted = true;
@@ -197,22 +196,12 @@ function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo
     );
   }
 
-  if (error) {
-    return (
-      <View style={styles.videoLoading}>
-        <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
-        <Text style={styles.errorText}>Unable to play this video</Text>
-      </View>
-    );
-  }
-
-  return <VideoPlayerInner uri={videoUri} width={width} height={height} isActive={isActive} onError={() => setError(true)} />;
+  return <VideoPlayerInner uri={videoUri} width={width} height={height} isActive={isActive} />;
 }
 
-function VideoPlayerInner({ uri, width, height, isActive, onError }: { uri: string; width: number; height: number; isActive: boolean; onError: () => void }) {
+function VideoPlayerInner({ uri, width, height, isActive }: { uri: string; width: number; height: number; isActive: boolean }) {
   const source = React.useMemo(() => ({ uri }), [uri]);
   const player = useVideoPlayer(source);
-  const hasTriggeredError = useRef(false);
 
   React.useEffect(() => {
     if (isActive) {
@@ -221,16 +210,6 @@ function VideoPlayerInner({ uri, width, height, isActive, onError }: { uri: stri
       try { player.pause(); } catch {}
     }
   }, [isActive, player]);
-
-  React.useEffect(() => {
-    const sub = player.addListener("statusChange", (payload) => {
-      if (payload.error && !hasTriggeredError.current) {
-        hasTriggeredError.current = true;
-        onError();
-      }
-    });
-    return () => sub.remove();
-  }, [player, onError]);
 
   return (
     <VideoView
