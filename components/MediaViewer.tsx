@@ -9,13 +9,11 @@ import {
   useWindowDimensions,
   StatusBar,
   Platform,
-  ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
-import { useVideoPlayer, VideoView } from "expo-video";
+import { Video, ResizeMode } from "expo-av";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import * as MediaLibrary from "expo-media-library";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { MediaAssetInfo, formatFileSize, formatDuration } from "@/lib/media";
@@ -69,9 +67,18 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
         <View style={styles.mediaContainer}>
           {item.mediaType === "video" ? (
             isActive ? (
-              <VideoPlayerWrapper asset={item} width={width} height={height} />
+              <SimpleVideoPlayer uri={item.uri} width={width} height={height} />
             ) : (
-              <VideoThumbnail asset={item} width={width} />
+              <View style={styles.videoPlaceholder}>
+                <Image
+                  source={{ uri: item.uri }}
+                  style={{ width: width * 0.5, height: width * 0.5, borderRadius: 8 }}
+                  contentFit="cover"
+                />
+                <View style={styles.playOverlay}>
+                  <Ionicons name="play-circle" size={64} color="rgba(255,255,255,0.7)" />
+                </View>
+              </View>
             )
           ) : (
             <Image
@@ -165,21 +172,6 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
   );
 }
 
-function VideoThumbnail({ asset, width }: { asset: MediaAssetInfo; width: number }) {
-  return (
-    <View style={styles.videoPlaceholder}>
-      <Image
-        source={{ uri: asset.uri }}
-        style={{ width: width * 0.6, height: width * 0.6, borderRadius: 8 }}
-        contentFit="cover"
-      />
-      <View style={styles.playOverlay}>
-        <Ionicons name="play-circle" size={64} color="rgba(255,255,255,0.7)" />
-      </View>
-    </View>
-  );
-}
-
 class VideoErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { hasError: boolean }
@@ -193,7 +185,7 @@ class VideoErrorBoundary extends React.Component<
       return (
         <View style={styles.videoPlaceholder}>
           <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
-          <Text style={styles.errorText}>Unable to play this video</Text>
+          <Text style={styles.errorText}>Video playback is not supported in Expo Go</Text>
         </View>
       );
     }
@@ -201,66 +193,18 @@ class VideoErrorBoundary extends React.Component<
   }
 }
 
-function VideoPlayerWrapper({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
+function SimpleVideoPlayer({ uri, width, height }: { uri: string; width: number; height: number }) {
   return (
     <VideoErrorBoundary>
-      <VideoPlayerWithUri asset={asset} width={width} height={height} />
+      <Video
+        source={{ uri }}
+        style={{ width, height: height * 0.65 }}
+        resizeMode={ResizeMode.CONTAIN}
+        useNativeControls
+        shouldPlay={false}
+        isLooping={false}
+      />
     </VideoErrorBoundary>
-  );
-}
-
-function VideoPlayerWithUri({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
-  const [uri, setUri] = React.useState<string | null>(null);
-  const [resolving, setResolving] = React.useState(true);
-
-  React.useEffect(() => {
-    let mounted = true;
-    setResolving(true);
-    setUri(null);
-
-    (async () => {
-      try {
-        const info = await MediaLibrary.getAssetInfoAsync(asset.id);
-        const resolved = (info as any).localUri || (info as any).uri || asset.uri;
-        if (mounted) {
-          setUri(resolved);
-          setResolving(false);
-        }
-      } catch {
-        if (mounted) {
-          setUri(asset.uri);
-          setResolving(false);
-        }
-      }
-    })();
-
-    return () => { mounted = false; };
-  }, [asset.id, asset.uri]);
-
-  if (resolving || !uri) {
-    return (
-      <View style={styles.videoPlaceholder}>
-        <ActivityIndicator size="large" color={Colors.primary} />
-        <Text style={styles.loadingText}>Loading video...</Text>
-      </View>
-    );
-  }
-
-  return <SimpleVideoPlayer key={uri} uri={uri} width={width} height={height} />;
-}
-
-function SimpleVideoPlayer({ uri, width, height }: { uri: string; width: number; height: number }) {
-  const source = React.useMemo(() => ({ uri }), [uri]);
-  const player = useVideoPlayer(source);
-
-  return (
-    <VideoView
-      player={player}
-      style={{ width, height: height * 0.65 }}
-      contentFit="contain"
-      nativeControls={true}
-      allowsPictureInPicture={false}
-    />
   );
 }
 
@@ -289,11 +233,6 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     justifyContent: "center",
     alignItems: "center",
-  },
-  loadingText: {
-    fontFamily: "Inter_400Regular",
-    fontSize: 13,
-    color: Colors.textSecondary,
   },
   errorText: {
     fontFamily: "Inter_500Medium",
