@@ -12,7 +12,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
-import { useVideoPlayer, VideoView } from "expo-video";
+import { Video, ResizeMode, AVPlaybackStatus } from "expo-av";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as MediaLibrary from "expo-media-library";
@@ -69,9 +69,9 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
         <View style={styles.mediaContainer}>
           {item.mediaType === "video" ? (
             isActive ? (
-              <ActiveVideoPlayer asset={item} width={width} height={height} />
+              <VideoPlayerSafe asset={item} width={width} height={height} />
             ) : (
-              <View style={styles.videoLoading}>
+              <View style={styles.videoPlaceholder}>
                 <Ionicons name="play-circle-outline" size={64} color="rgba(255,255,255,0.4)" />
               </View>
             )
@@ -167,14 +167,47 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
   );
 }
 
-function ActiveVideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
+class VideoErrorBoundary extends React.Component<
+  { children: React.ReactNode; fallback: React.ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) return this.props.fallback;
+    return this.props.children;
+  }
+}
+
+function VideoPlayerSafe({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
+  const errorFallback = (
+    <View style={styles.videoPlaceholder}>
+      <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
+      <Text style={styles.errorText}>Unable to play this video</Text>
+    </View>
+  );
+
+  return (
+    <VideoErrorBoundary fallback={errorFallback}>
+      <VideoPlayerInner asset={asset} width={width} height={height} />
+    </VideoErrorBoundary>
+  );
+}
+
+function VideoPlayerInner({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
+  const videoRef = useRef<Video>(null);
   const [videoUri, setVideoUri] = React.useState<string | null>(null);
   const [error, setError] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
 
   React.useEffect(() => {
     let mounted = true;
     setError(false);
+    setLoading(true);
     setVideoUri(null);
+
     (async () => {
       try {
         const info = await MediaLibrary.getAssetInfoAsync(asset.id);
@@ -182,54 +215,75 @@ function ActiveVideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; wi
         const uri = assetInfo.localUri || assetInfo.uri || asset.uri;
         if (mounted) setVideoUri(uri);
       } catch {
-        if (mounted) setVideoUri(asset.uri);
+        if (mounted) {
+          setVideoUri(asset.uri);
+        }
       }
     })();
-    return () => { mounted = false; };
+
+    return () => {
+      mounted = false;
+      if (videoRef.current) {
+        try {
+          videoRef.current.stopAsync().catch(() => {});
+          videoRef.current.unloadAsync().catch(() => {});
+        } catch {}
+      }
+    };
   }, [asset.id]);
 
-  if (!videoUri) {
-    return (
-      <View style={styles.videoLoading}>
-        <ActivityIndicator size="large" color={Colors.primary} />
-      </View>
-    );
-  }
+  const handlePlaybackStatusUpdate = useCallback((status: AVPlaybackStatus) => {
+    if (status.isLoaded) {
+      setLoading(false);
+    }
+    if (!status.isLoaded && status.error) {
+      setError(true);
+      setLoading(false);
+    }
+  }, []);
+
+  const handleError = useCallback(() => {
+    setError(true);
+    setLoading(false);
+  }, []);
 
   if (error) {
     return (
-      <View style={styles.videoLoading}>
+      <View style={styles.videoPlaceholder}>
         <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
         <Text style={styles.errorText}>Unable to play this video</Text>
       </View>
     );
   }
 
-  return <VideoPlayerView uri={videoUri} width={width} height={height} onError={() => setError(true)} />;
-}
-
-function VideoPlayerView({ uri, width, height, onError }: { uri: string; width: number; height: number; onError: () => void }) {
-  const source = React.useMemo(() => ({ uri }), [uri]);
-  const player = useVideoPlayer(source, (p) => {
-    p.play();
-  });
-
-  React.useEffect(() => {
-    const sub = player.addListener("statusChange", (payload) => {
-      if (payload.error) {
-        onError();
-      }
-    });
-    return () => sub.remove();
-  }, [player, onError]);
+  if (!videoUri) {
+    return (
+      <View style={styles.videoPlaceholder}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+        <Text style={styles.loadingText}>Loading video...</Text>
+      </View>
+    );
+  }
 
   return (
-    <VideoView
-      player={player}
-      style={{ width, height: height * 0.7 }}
-      contentFit="contain"
-      nativeControls={true}
-    />
+    <View style={styles.videoWrapper}>
+      {loading && (
+        <View style={styles.videoLoadingOverlay}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      )}
+      <Video
+        ref={videoRef}
+        source={{ uri: videoUri }}
+        style={{ width, height: height * 0.65 }}
+        resizeMode={ResizeMode.CONTAIN}
+        useNativeControls
+        shouldPlay
+        isLooping={false}
+        onPlaybackStatusUpdate={handlePlaybackStatusUpdate}
+        onError={handleError}
+      />
+    </View>
   );
 }
 
@@ -248,11 +302,26 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%",
   },
-  videoLoading: {
+  videoPlaceholder: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
     gap: 12,
+  },
+  videoWrapper: {
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  videoLoadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: "center",
+    alignItems: "center",
+    zIndex: 10,
+  },
+  loadingText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 13,
+    color: Colors.textSecondary,
   },
   errorText: {
     fontFamily: "Inter_500Medium",
