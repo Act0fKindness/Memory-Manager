@@ -188,6 +188,21 @@ function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo
     return () => { mounted = false; };
   }, [asset.id]);
 
+  if (!isActive) {
+    return (
+      <View style={styles.videoLoading}>
+        <Image
+          source={{ uri: asset.uri }}
+          style={{ width: width * 0.5, height: width * 0.5, borderRadius: 8 }}
+          contentFit="cover"
+        />
+        <View style={styles.playOverlayCenter}>
+          <Ionicons name="play-circle" size={64} color="rgba(255,255,255,0.7)" />
+        </View>
+      </View>
+    );
+  }
+
   if (!videoUri) {
     return (
       <View style={styles.videoLoading}>
@@ -196,20 +211,14 @@ function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo
     );
   }
 
-  return <VideoPlayerInner uri={videoUri} width={width} height={height} isActive={isActive} />;
+  return <ActiveVideoPlayer key={asset.id} uri={videoUri} width={width} height={height} />;
 }
 
-function VideoPlayerInner({ uri, width, height, isActive }: { uri: string; width: number; height: number; isActive: boolean }) {
+function ActiveVideoPlayer({ uri, width, height }: { uri: string; width: number; height: number }) {
   const source = React.useMemo(() => ({ uri }), [uri]);
-  const player = useVideoPlayer(source);
-
-  React.useEffect(() => {
-    if (isActive) {
-      try { player.play(); } catch {}
-    } else {
-      try { player.pause(); } catch {}
-    }
-  }, [isActive, player]);
+  const player = useVideoPlayer(source, (p) => {
+    p.play();
+  });
 
   return (
     <VideoView
@@ -241,6 +250,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     gap: 12,
+  },
+  playOverlayCenter: {
+    position: "absolute",
+    justifyContent: "center",
+    alignItems: "center",
   },
   errorText: {
     fontFamily: "Inter_500Medium",
