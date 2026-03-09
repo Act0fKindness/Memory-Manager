@@ -1,17 +1,18 @@
-import React from "react";
+import React, { useRef, useCallback } from "react";
 import {
   View,
   StyleSheet,
   Pressable,
   Text,
   Alert,
+  FlatList,
   useWindowDimensions,
   StatusBar,
   Platform,
   ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
-import { Video, ResizeMode } from "expo-av";
+import { useVideoPlayer, VideoView } from "expo-video";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as MediaLibrary from "expo-media-library";
@@ -20,34 +21,20 @@ import Colors from "@/constants/colors";
 import { MediaAssetInfo, formatFileSize, formatDuration } from "@/lib/media";
 
 interface MediaViewerProps {
-  asset: MediaAssetInfo;
+  assets: MediaAssetInfo[];
+  initialIndex: number;
   onClose: () => void;
   onDelete: (asset: MediaAssetInfo) => void;
 }
 
-export default function MediaViewer({ asset, onClose, onDelete }: MediaViewerProps) {
+export default function MediaViewer({ assets, initialIndex, onClose, onDelete }: MediaViewerProps) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const isVideo = asset.mediaType === "video";
-  const [videoUri, setVideoUri] = React.useState<string | null>(null);
-  const [videoLoading, setVideoLoading] = React.useState(true);
+  const [currentIndex, setCurrentIndex] = React.useState(initialIndex);
+  const flatListRef = useRef<FlatList>(null);
 
-  React.useEffect(() => {
-    if (isVideo) {
-      (async () => {
-        try {
-          const info = await MediaLibrary.getAssetInfoAsync(asset.id, {
-            shouldDownloadFromNetwork: false,
-          });
-          const assetInfo = info as any;
-          const uri = assetInfo.localUri || assetInfo.uri || asset.uri;
-          setVideoUri(uri);
-        } catch {
-          setVideoUri(asset.uri);
-        }
-      })();
-    }
-  }, [asset.id, isVideo]);
+  const currentAsset = assets[currentIndex] || assets[0];
+  const isVideo = currentAsset?.mediaType === "video";
 
   const handleDelete = () => {
     if (Platform.OS !== "web") {
@@ -55,73 +42,90 @@ export default function MediaViewer({ asset, onClose, onDelete }: MediaViewerPro
     }
     Alert.alert(
       "Delete File",
-      `Are you sure you want to delete "${asset.filename}"? This action cannot be undone.`,
+      `Are you sure you want to delete "${currentAsset.filename}"? This action cannot be undone.`,
       [
         { text: "Cancel", style: "cancel" },
         {
           text: "Delete",
           style: "destructive",
-          onPress: () => onDelete(asset),
+          onPress: () => onDelete(currentAsset),
         },
       ]
     );
   };
 
-  return (
-    <View style={styles.container}>
-      <StatusBar barStyle="light-content" />
+  const onViewableItemsChanged = useCallback(({ viewableItems }: any) => {
+    if (viewableItems.length > 0) {
+      setCurrentIndex(viewableItems[0].index ?? 0);
+    }
+  }, []);
 
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50 }).current;
+
+  const renderItem = useCallback(({ item }: { item: MediaAssetInfo }) => (
+    <View style={{ width, height }}>
       <View style={styles.mediaContainer}>
-        {isVideo ? (
-          videoUri ? (
-            <View style={styles.videoWrapper}>
-              {videoLoading && (
-                <View style={styles.videoLoadingOverlay}>
-                  <ActivityIndicator size="large" color={Colors.primary} />
-                </View>
-              )}
-              <Video
-                source={{ uri: videoUri }}
-                style={{ width, height: height * 0.7 }}
-                resizeMode={ResizeMode.CONTAIN}
-                useNativeControls
-                shouldPlay
-                onLoad={() => setVideoLoading(false)}
-                onError={() => setVideoLoading(false)}
-              />
-            </View>
-          ) : (
-            <ActivityIndicator size="large" color={Colors.primary} />
-          )
+        {item.mediaType === "video" ? (
+          <VideoPlayer asset={item} width={width} height={height} />
         ) : (
           <Image
-            source={{ uri: asset.uri }}
+            source={{ uri: item.uri }}
             style={styles.fullImage}
             contentFit="contain"
           />
         )}
       </View>
+    </View>
+  ), [width, height]);
+
+  return (
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" />
+
+      <FlatList
+        ref={flatListRef}
+        data={assets}
+        renderItem={renderItem}
+        keyExtractor={(item) => item.id}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        initialScrollIndex={initialIndex}
+        getItemLayout={(_, index) => ({
+          length: width,
+          offset: width * index,
+          index,
+        })}
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewabilityConfig}
+        removeClippedSubviews={Platform.OS !== "web"}
+        maxToRenderPerBatch={3}
+        windowSize={3}
+      />
 
       <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 16) }]}>
         <View style={styles.infoSection}>
-          <Text style={styles.filename} numberOfLines={1}>{asset.filename}</Text>
+          <Text style={styles.filename} numberOfLines={1}>{currentAsset.filename}</Text>
           <View style={styles.infoRow}>
             {isVideo && (
               <View style={styles.infoBadge}>
                 <Ionicons name="time-outline" size={12} color={Colors.textSecondary} />
-                <Text style={styles.infoText}>{formatDuration(asset.duration)}</Text>
+                <Text style={styles.infoText}>{formatDuration(currentAsset.duration)}</Text>
               </View>
             )}
             <View style={styles.infoBadge}>
               <Ionicons name="resize-outline" size={12} color={Colors.textSecondary} />
-              <Text style={styles.infoText}>{asset.width} × {asset.height}</Text>
+              <Text style={styles.infoText}>{currentAsset.width} × {currentAsset.height}</Text>
             </View>
-            {asset.fileSize > 0 && (
+            {currentAsset.fileSize > 0 && (
               <View style={styles.infoBadge}>
                 <Ionicons name="document-outline" size={12} color={Colors.textSecondary} />
-                <Text style={styles.infoText}>{formatFileSize(asset.fileSize)}</Text>
+                <Text style={styles.infoText}>{formatFileSize(currentAsset.fileSize)}</Text>
               </View>
             )}
+            <View style={styles.infoBadge}>
+              <Text style={styles.infoText}>{currentIndex + 1} / {assets.length}</Text>
+            </View>
           </View>
         </View>
 
@@ -153,6 +157,70 @@ export default function MediaViewer({ asset, onClose, onDelete }: MediaViewerPro
   );
 }
 
+function VideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
+  const [videoUri, setVideoUri] = React.useState<string | null>(null);
+  const [error, setError] = React.useState(false);
+
+  React.useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const info = await MediaLibrary.getAssetInfoAsync(asset.id);
+        const assetInfo = info as any;
+        const uri = assetInfo.localUri || assetInfo.uri || asset.uri;
+        if (mounted) setVideoUri(uri);
+      } catch {
+        if (mounted) setVideoUri(asset.uri);
+      }
+    })();
+    return () => { mounted = false; };
+  }, [asset.id]);
+
+  if (!videoUri) {
+    return (
+      <View style={styles.videoLoading}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+      </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <View style={styles.videoLoading}>
+        <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
+        <Text style={styles.errorText}>Unable to play this video</Text>
+      </View>
+    );
+  }
+
+  return <VideoPlayerInner uri={videoUri} width={width} height={height} onError={() => setError(true)} />;
+}
+
+function VideoPlayerInner({ uri, width, height, onError }: { uri: string; width: number; height: number; onError: () => void }) {
+  const source = React.useMemo(() => ({ uri }), [uri]);
+  const player = useVideoPlayer(source, (p) => {
+    p.play();
+  });
+
+  React.useEffect(() => {
+    const sub = player.addListener("statusChange", (payload) => {
+      if (payload.error) {
+        onError();
+      }
+    });
+    return () => sub.remove();
+  }, [player, onError]);
+
+  return (
+    <VideoView
+      player={player}
+      style={{ width, height: height * 0.7 }}
+      contentFit="contain"
+      nativeControls={true}
+    />
+  );
+}
+
 const styles = StyleSheet.create({
   container: {
     ...StyleSheet.absoluteFillObject,
@@ -168,15 +236,16 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%",
   },
-  videoWrapper: {
+  videoLoading: {
+    flex: 1,
     justifyContent: "center",
     alignItems: "center",
+    gap: 12,
   },
-  videoLoadingOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    justifyContent: "center",
-    alignItems: "center",
-    zIndex: 1,
+  errorText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 14,
+    color: Colors.textSecondary,
   },
   bottomBar: {
     position: "absolute",

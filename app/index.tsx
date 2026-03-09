@@ -114,7 +114,7 @@ function NativeGalleryScreen() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [initialLoaded, setInitialLoaded] = useState(false);
-  const [viewingAsset, setViewingAsset] = useState<MediaAssetInfo | null>(null);
+  const [viewingIndex, setViewingIndex] = useState<number | null>(null);
 
   const loadedRef = useRef(false);
   const loadingRef = useRef(false);
@@ -254,10 +254,11 @@ function NativeGalleryScreen() {
           return next;
         });
       } else {
-        setViewingAsset(asset);
+        const idx = filteredAssets.findIndex((a) => a.id === asset.id);
+        setViewingIndex(idx >= 0 ? idx : 0);
       }
     },
-    [selectMode]
+    [selectMode, filteredAssets]
   );
 
   const handleLongPress = useCallback((asset: MediaAssetInfo) => {
@@ -525,17 +526,18 @@ function NativeGalleryScreen() {
         </View>
       )}
 
-      {viewingAsset && (
+      {viewingIndex !== null && (
         <MediaViewer
-          asset={viewingAsset}
-          onClose={() => setViewingAsset(null)}
+          assets={filteredAssets}
+          initialIndex={viewingIndex}
+          onClose={() => setViewingIndex(null)}
           onDelete={async (asset) => {
             try {
               const success = await deleteAssets([asset.id]);
               if (success) {
                 setAssets((prev) => prev.filter((a) => a.id !== asset.id));
                 setTotalCount((prev) => prev - 1);
-                setViewingAsset(null);
+                setViewingIndex(null);
                 if (Platform.OS !== "web") {
                   Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 }
