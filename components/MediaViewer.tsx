@@ -16,6 +16,7 @@ import { Video, ResizeMode } from "expo-av";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as MediaLibrary from "expo-media-library";
+import * as FileSystem from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { MediaAssetInfo, formatFileSize, formatDuration } from "@/lib/media";
@@ -69,7 +70,7 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
         <View style={styles.mediaContainer}>
           {item.mediaType === "video" ? (
             isActive ? (
-              <VideoPlayerWithResolvedUri assetId={item.id} fallbackUri={item.uri} width={width} height={height} />
+              <CachedVideoPlayer asset={item} width={width} height={height} />
             ) : (
               <View style={styles.videoPlaceholder}>
                 <Image
@@ -174,41 +175,80 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
   );
 }
 
-type VideoState = "resolving" | "ready" | "failed";
+type CacheState = "resolving" | "copying" | "ready" | "error";
 
-function VideoPlayerWithResolvedUri({ assetId, fallbackUri, width, height }: { assetId: string; fallbackUri: string; width: number; height: number }) {
-  const [state, setState] = React.useState<VideoState>("resolving");
-  const [resolvedUri, setResolvedUri] = React.useState("");
+function CachedVideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
+  const [state, setState] = React.useState<CacheState>("resolving");
+  const [cachedUri, setCachedUri] = React.useState("");
+  const [errorMsg, setErrorMsg] = React.useState("");
   const videoRef = useRef<Video>(null);
 
   React.useEffect(() => {
     let mounted = true;
-    setState("resolving");
 
-    (async () => {
+    async function resolveAndCache() {
       try {
-        const info = await MediaLibrary.getAssetInfoAsync(assetId);
-        const localUri = (info as any).localUri;
-        if (localUri && mounted) {
-          setResolvedUri(localUri);
-          setState("ready");
-        } else if (mounted) {
-          setResolvedUri(fallbackUri);
+        setState("resolving");
+
+        const info = await MediaLibrary.getAssetInfoAsync(asset.id);
+        const assetInfo = info as any;
+        const sourceUri = assetInfo.localUri || assetInfo.uri;
+
+        if (!sourceUri) {
+          if (mounted) {
+            setErrorMsg("Video file not found on device");
+            setState("error");
+          }
+          return;
+        }
+
+        if (Platform.OS !== "ios" || !sourceUri.startsWith("ph://")) {
+          if (mounted) {
+            setCachedUri(sourceUri);
+            setState("ready");
+          }
+          return;
+        }
+
+        if (mounted) setState("copying");
+
+        const filename = asset.filename || `video_${asset.id}.mov`;
+        const cacheDir = FileSystem.cacheDirectory || "";
+        const destUri = `${cacheDir}video_cache_${asset.id}_${filename}`;
+
+        const fileInfo = await FileSystem.getInfoAsync(destUri);
+        if (fileInfo.exists) {
+          if (mounted) {
+            setCachedUri(destUri);
+            setState("ready");
+          }
+          return;
+        }
+
+        await FileSystem.copyAsync({
+          from: sourceUri,
+          to: destUri,
+        });
+
+        if (mounted) {
+          setCachedUri(destUri);
           setState("ready");
         }
-      } catch {
+      } catch (e: any) {
         if (mounted) {
-          setResolvedUri(fallbackUri);
-          setState("ready");
+          setErrorMsg(e?.message || "Failed to load video");
+          setState("error");
         }
       }
-    })();
+    }
+
+    resolveAndCache();
 
     return () => {
       mounted = false;
       videoRef.current?.unloadAsync().catch(() => {});
     };
-  }, [assetId, fallbackUri]);
+  }, [asset.id, asset.filename]);
 
   if (state === "resolving") {
     return (
@@ -219,11 +259,20 @@ function VideoPlayerWithResolvedUri({ assetId, fallbackUri, width, height }: { a
     );
   }
 
-  if (state === "failed" || !resolvedUri) {
+  if (state === "copying") {
+    return (
+      <View style={styles.videoPlaceholder}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+        <Text style={styles.loadingText}>Preparing video for playback...</Text>
+      </View>
+    );
+  }
+
+  if (state === "error") {
     return (
       <View style={styles.videoPlaceholder}>
         <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
-        <Text style={styles.errorText}>Could not load video</Text>
+        <Text style={styles.errorText}>{errorMsg}</Text>
       </View>
     );
   }
@@ -231,7 +280,7 @@ function VideoPlayerWithResolvedUri({ assetId, fallbackUri, width, height }: { a
   return (
     <Video
       ref={videoRef}
-      source={{ uri: resolvedUri }}
+      source={{ uri: cachedUri }}
       style={{ width, height: height * 0.65 }}
       resizeMode={ResizeMode.CONTAIN}
       useNativeControls
