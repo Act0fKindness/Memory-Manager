@@ -9,11 +9,13 @@ import {
   useWindowDimensions,
   StatusBar,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
 import { Video, ResizeMode } from "expo-av";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import * as MediaLibrary from "expo-media-library";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { MediaAssetInfo, formatFileSize, formatDuration } from "@/lib/media";
@@ -67,7 +69,7 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
         <View style={styles.mediaContainer}>
           {item.mediaType === "video" ? (
             isActive ? (
-              <SimpleVideoPlayer uri={item.uri} width={width} height={height} />
+              <VideoPlayerWithResolvedUri assetId={item.id} fallbackUri={item.uri} width={width} height={height} />
             ) : (
               <View style={styles.videoPlaceholder}>
                 <Image
@@ -172,39 +174,70 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
   );
 }
 
-class VideoErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false };
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-  render() {
-    if (this.state.hasError) {
-      return (
-        <View style={styles.videoPlaceholder}>
-          <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
-          <Text style={styles.errorText}>Video playback is not supported in Expo Go</Text>
-        </View>
-      );
-    }
-    return this.props.children;
-  }
-}
+type VideoState = "resolving" | "ready" | "failed";
 
-function SimpleVideoPlayer({ uri, width, height }: { uri: string; width: number; height: number }) {
+function VideoPlayerWithResolvedUri({ assetId, fallbackUri, width, height }: { assetId: string; fallbackUri: string; width: number; height: number }) {
+  const [state, setState] = React.useState<VideoState>("resolving");
+  const [resolvedUri, setResolvedUri] = React.useState("");
+  const videoRef = useRef<Video>(null);
+
+  React.useEffect(() => {
+    let mounted = true;
+    setState("resolving");
+
+    (async () => {
+      try {
+        const info = await MediaLibrary.getAssetInfoAsync(assetId);
+        const localUri = (info as any).localUri;
+        if (localUri && mounted) {
+          setResolvedUri(localUri);
+          setState("ready");
+        } else if (mounted) {
+          setResolvedUri(fallbackUri);
+          setState("ready");
+        }
+      } catch {
+        if (mounted) {
+          setResolvedUri(fallbackUri);
+          setState("ready");
+        }
+      }
+    })();
+
+    return () => {
+      mounted = false;
+      videoRef.current?.unloadAsync().catch(() => {});
+    };
+  }, [assetId, fallbackUri]);
+
+  if (state === "resolving") {
+    return (
+      <View style={styles.videoPlaceholder}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+        <Text style={styles.loadingText}>Loading video...</Text>
+      </View>
+    );
+  }
+
+  if (state === "failed" || !resolvedUri) {
+    return (
+      <View style={styles.videoPlaceholder}>
+        <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
+        <Text style={styles.errorText}>Could not load video</Text>
+      </View>
+    );
+  }
+
   return (
-    <VideoErrorBoundary>
-      <Video
-        source={{ uri }}
-        style={{ width, height: height * 0.65 }}
-        resizeMode={ResizeMode.CONTAIN}
-        useNativeControls
-        shouldPlay={false}
-        isLooping={false}
-      />
-    </VideoErrorBoundary>
+    <Video
+      ref={videoRef}
+      source={{ uri: resolvedUri }}
+      style={{ width, height: height * 0.65 }}
+      resizeMode={ResizeMode.CONTAIN}
+      useNativeControls
+      shouldPlay
+      isLooping={false}
+    />
   );
 }
 
@@ -233,6 +266,11 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     justifyContent: "center",
     alignItems: "center",
+  },
+  loadingText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 13,
+    color: Colors.textSecondary,
   },
   errorText: {
     fontFamily: "Inter_500Medium",
