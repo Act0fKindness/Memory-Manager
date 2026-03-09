@@ -172,6 +172,7 @@ const MediaPage = React.memo(function MediaPage({ item, index, width, height }: 
 
 function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo; width: number; height: number; isActive: boolean }) {
   const [videoUri, setVideoUri] = React.useState<string | null>(null);
+  const [settled, setSettled] = React.useState(false);
 
   React.useEffect(() => {
     let mounted = true;
@@ -188,7 +189,16 @@ function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo
     return () => { mounted = false; };
   }, [asset.id]);
 
-  if (!isActive) {
+  React.useEffect(() => {
+    if (!isActive) {
+      setSettled(false);
+      return;
+    }
+    const timer = setTimeout(() => setSettled(true), 400);
+    return () => clearTimeout(timer);
+  }, [isActive]);
+
+  if (!isActive || !settled) {
     return (
       <View style={styles.videoLoading}>
         <Image
