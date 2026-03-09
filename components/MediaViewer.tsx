@@ -12,7 +12,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
-import { Video, ResizeMode } from "expo-av";
+import { useVideoPlayer, VideoView } from "expo-video";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as MediaLibrary from "expo-media-library";
@@ -175,13 +175,33 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
   );
 }
 
+class VideoErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <View style={styles.videoPlaceholder}>
+          <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
+          <Text style={styles.errorText}>Unable to play this video</Text>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 type CacheState = "resolving" | "copying" | "ready" | "error";
 
 function CachedVideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
   const [state, setState] = React.useState<CacheState>("resolving");
   const [cachedUri, setCachedUri] = React.useState("");
   const [errorMsg, setErrorMsg] = React.useState("");
-  const videoRef = useRef<Video>(null);
 
   React.useEffect(() => {
     let mounted = true;
@@ -202,7 +222,7 @@ function CachedVideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; wi
           return;
         }
 
-        if (Platform.OS !== "ios" || !sourceUri.startsWith("ph://")) {
+        if (sourceUri.startsWith("file://")) {
           if (mounted) {
             setCachedUri(sourceUri);
             setState("ready");
@@ -213,8 +233,9 @@ function CachedVideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; wi
         if (mounted) setState("copying");
 
         const filename = asset.filename || `video_${asset.id}.mov`;
+        const safeFilename = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
         const cacheDir = FileSystem.cacheDirectory || "";
-        const destUri = `${cacheDir}video_cache_${asset.id}_${filename}`;
+        const destUri = `${cacheDir}vcache_${asset.id.replace(/[^a-zA-Z0-9]/g, "_")}_${safeFilename}`;
 
         const fileInfo = await FileSystem.getInfoAsync(destUri);
         if (fileInfo.exists) {
@@ -246,7 +267,6 @@ function CachedVideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; wi
 
     return () => {
       mounted = false;
-      videoRef.current?.unloadAsync().catch(() => {});
     };
   }, [asset.id, asset.filename]);
 
@@ -278,14 +298,23 @@ function CachedVideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; wi
   }
 
   return (
-    <Video
-      ref={videoRef}
-      source={{ uri: cachedUri }}
+    <VideoErrorBoundary>
+      <ExpoVideoPlayer key={cachedUri} uri={cachedUri} width={width} height={height} />
+    </VideoErrorBoundary>
+  );
+}
+
+function ExpoVideoPlayer({ uri, width, height }: { uri: string; width: number; height: number }) {
+  const source = React.useMemo(() => ({ uri }), [uri]);
+  const player = useVideoPlayer(source);
+
+  return (
+    <VideoView
+      player={player}
       style={{ width, height: height * 0.65 }}
-      resizeMode={ResizeMode.CONTAIN}
-      useNativeControls
-      shouldPlay
-      isLooping={false}
+      contentFit="contain"
+      nativeControls={true}
+      allowsPictureInPicture={false}
     />
   );
 }
