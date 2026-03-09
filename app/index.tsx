@@ -8,6 +8,7 @@ import {
   Alert,
   ActivityIndicator,
   RefreshControl,
+  InteractionManager,
   useWindowDimensions,
   Platform,
 } from "react-native";
@@ -192,6 +193,12 @@ function NativeGalleryScreen() {
 
           cursor = page.endCursor;
           hasMore = page.hasNextPage;
+
+          if (hasMore) {
+            await new Promise<void>((resolve) => {
+              InteractionManager.runAfterInteractions(() => resolve());
+            });
+          }
         }
       } catch (err) {
         console.error("Failed to load assets:", err);
