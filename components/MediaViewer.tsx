@@ -8,9 +8,10 @@ import {
   useWindowDimensions,
   StatusBar,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
-import { useVideoPlayer, VideoView } from "expo-video";
+import { Video, ResizeMode } from "expo-av";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as MediaLibrary from "expo-media-library";
@@ -29,6 +30,7 @@ export default function MediaViewer({ asset, onClose, onDelete }: MediaViewerPro
   const { width, height } = useWindowDimensions();
   const isVideo = asset.mediaType === "video";
   const [videoUri, setVideoUri] = React.useState<string | null>(null);
+  const [videoLoading, setVideoLoading] = React.useState(true);
 
   React.useEffect(() => {
     if (isVideo) {
@@ -37,8 +39,9 @@ export default function MediaViewer({ asset, onClose, onDelete }: MediaViewerPro
           const info = await MediaLibrary.getAssetInfoAsync(asset.id, {
             shouldDownloadFromNetwork: false,
           });
-          const localUri = (info as any).localUri || info.uri;
-          setVideoUri(localUri);
+          const assetInfo = info as any;
+          const uri = assetInfo.localUri || assetInfo.uri || asset.uri;
+          setVideoUri(uri);
         } catch {
           setVideoUri(asset.uri);
         }
@@ -71,11 +74,24 @@ export default function MediaViewer({ asset, onClose, onDelete }: MediaViewerPro
       <View style={styles.mediaContainer}>
         {isVideo ? (
           videoUri ? (
-            <VideoPlayerView uri={videoUri} width={width} height={height} />
-          ) : (
-            <View style={styles.loadingVideo}>
-              <Ionicons name="hourglass-outline" size={32} color={Colors.textSecondary} />
+            <View style={styles.videoWrapper}>
+              {videoLoading && (
+                <View style={styles.videoLoadingOverlay}>
+                  <ActivityIndicator size="large" color={Colors.primary} />
+                </View>
+              )}
+              <Video
+                source={{ uri: videoUri }}
+                style={{ width, height: height * 0.7 }}
+                resizeMode={ResizeMode.CONTAIN}
+                useNativeControls
+                shouldPlay
+                onLoad={() => setVideoLoading(false)}
+                onError={() => setVideoLoading(false)}
+              />
             </View>
+          ) : (
+            <ActivityIndicator size="large" color={Colors.primary} />
           )
         ) : (
           <Image
@@ -137,23 +153,6 @@ export default function MediaViewer({ asset, onClose, onDelete }: MediaViewerPro
   );
 }
 
-function VideoPlayerView({ uri, width, height }: { uri: string; width: number; height: number }) {
-  const player = useVideoPlayer(uri, (p) => {
-    p.play();
-  });
-
-  return (
-    <VideoView
-      player={player}
-      style={{ width, height }}
-      contentFit="contain"
-      allowsFullscreen={false}
-      allowsPictureInPicture={false}
-      nativeControls={true}
-    />
-  );
-}
-
 const styles = StyleSheet.create({
   container: {
     ...StyleSheet.absoluteFillObject,
@@ -169,9 +168,15 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%",
   },
-  loadingVideo: {
+  videoWrapper: {
     justifyContent: "center",
     alignItems: "center",
+  },
+  videoLoadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: "center",
+    alignItems: "center",
+    zIndex: 1,
   },
   bottomBar: {
     position: "absolute",
