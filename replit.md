@@ -13,7 +13,7 @@ A mobile app built with Expo that allows users to browse their device's photo/vi
 
 - expo-media-library - Access device photo/video library
 - expo-image - Efficient image rendering
-- expo-av - Video playback (more stable than expo-video for local ph:// URIs in Expo Go)
+- expo-video ~3.0.16 - Video playback (useVideoPlayer + VideoView, compatible with SDK 54)
 - expo-haptics - Haptic feedback on interactions
 - @expo-google-fonts/inter - Custom font
 - @tanstack/react-query - Query client (available but not primary for this app)
@@ -54,17 +54,18 @@ constants/
 - Select/deselect individual items or select all
 - Delete selected items with confirmation
 - Full-screen media preview with horizontal swipe navigation
-- Video playback using expo-av with native controls (only active video plays)
-- Error boundary around video player to prevent crashes
+- Video playback using expo-video with native controls (only active video plays)
+- Play/pause controlled by active slide — no overlapping audio
 - Loading overlay while media library loads
 - Pull-to-refresh to reload library
 
 ## Technical Notes
 
-- expo-video v3 crashes in Expo Go with ph:// URIs — use expo-av instead
-- estimateFileSize() in lib/media.ts avoids slow getAssetInfoAsync enrichment
-- Only the currently visible video in MediaViewer renders a player (others show placeholder)
-- VideoErrorBoundary catches native crashes from problematic videos
+- expo-video v3 with useVideoPlayer: create player WITHOUT auto-play in setup callback; use useEffect to play/pause based on active slide index via React Context
+- getAssetInfoAsync resolves ph:// URIs to localUri for video playback
+- estimateFileSize() in lib/media.ts avoids slow getAssetInfoAsync enrichment for the gallery
+- expo-av is deprecated/non-functional in SDK 54 — do NOT use it for video playback
+- ActiveIndexContext pattern: parent tracks currentIndex, video components read it to decide play/pause
 
 ## Theme
 
