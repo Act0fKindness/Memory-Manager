@@ -69,7 +69,7 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
         <View style={styles.mediaContainer}>
           {item.mediaType === "video" ? (
             isActive ? (
-              <VideoPlayerSafe asset={item} width={width} height={height} />
+              <VideoPlayerWrapper asset={item} width={width} height={height} />
             ) : (
               <VideoThumbnail asset={item} width={width} />
             )
@@ -201,43 +201,35 @@ class VideoErrorBoundary extends React.Component<
   }
 }
 
-function VideoPlayerSafe({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
+function VideoPlayerWrapper({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
   return (
     <VideoErrorBoundary>
-      <VideoPlayerResolver asset={asset} width={width} height={height} />
+      <VideoPlayerWithUri asset={asset} width={width} height={height} />
     </VideoErrorBoundary>
   );
 }
 
-type ResolverState = "loading" | "ready" | "error";
-
-function VideoPlayerResolver({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
-  const [state, setState] = React.useState<ResolverState>("loading");
-  const [videoUri, setVideoUri] = React.useState<string>("");
+function VideoPlayerWithUri({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
+  const [uri, setUri] = React.useState<string | null>(null);
+  const [resolving, setResolving] = React.useState(true);
 
   React.useEffect(() => {
     let mounted = true;
-    setState("loading");
-    setVideoUri("");
+    setResolving(true);
+    setUri(null);
 
     (async () => {
       try {
         const info = await MediaLibrary.getAssetInfoAsync(asset.id);
-        const assetInfo = info as any;
-        const localUri = assetInfo.localUri;
-        const phUri = assetInfo.uri || asset.uri;
-
-        const uri = localUri || phUri;
-        if (mounted && uri) {
-          setVideoUri(uri);
-          setState("ready");
-        } else if (mounted) {
-          setState("error");
+        const resolved = (info as any).localUri || (info as any).uri || asset.uri;
+        if (mounted) {
+          setUri(resolved);
+          setResolving(false);
         }
       } catch {
         if (mounted) {
-          setVideoUri(asset.uri);
-          setState("ready");
+          setUri(asset.uri);
+          setResolving(false);
         }
       }
     })();
@@ -245,7 +237,7 @@ function VideoPlayerResolver({ asset, width, height }: { asset: MediaAssetInfo; 
     return () => { mounted = false; };
   }, [asset.id, asset.uri]);
 
-  if (state === "loading") {
+  if (resolving || !uri) {
     return (
       <View style={styles.videoPlaceholder}>
         <ActivityIndicator size="large" color={Colors.primary} />
@@ -254,50 +246,12 @@ function VideoPlayerResolver({ asset, width, height }: { asset: MediaAssetInfo; 
     );
   }
 
-  if (state === "error" || !videoUri) {
-    return (
-      <View style={styles.videoPlaceholder}>
-        <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
-        <Text style={styles.errorText}>Video file not available</Text>
-      </View>
-    );
-  }
-
-  return <VideoPlayerView uri={videoUri} width={width} height={height} />;
+  return <SimpleVideoPlayer key={uri} uri={uri} width={width} height={height} />;
 }
 
-function VideoPlayerView({ uri, width, height }: { uri: string; width: number; height: number }) {
-  const [playerError, setPlayerError] = React.useState(false);
+function SimpleVideoPlayer({ uri, width, height }: { uri: string; width: number; height: number }) {
   const source = React.useMemo(() => ({ uri }), [uri]);
-
-  const player = useVideoPlayer(source, (p) => {
-    p.loop = false;
-    p.play();
-  });
-
-  React.useEffect(() => {
-    let sub: any;
-    try {
-      sub = player.addListener("statusChange", (payload: any) => {
-        const status = payload?.status ?? payload;
-        if (status === "error") {
-          setPlayerError(true);
-        }
-      });
-    } catch {}
-    return () => {
-      try { sub?.remove(); } catch {}
-    };
-  }, [player]);
-
-  if (playerError) {
-    return (
-      <View style={styles.videoPlaceholder}>
-        <Ionicons name="alert-circle-outline" size={48} color={Colors.accent} />
-        <Text style={styles.errorText}>Unable to play this video</Text>
-      </View>
-    );
-  }
+  const player = useVideoPlayer(source);
 
   return (
     <VideoView
@@ -305,6 +259,7 @@ function VideoPlayerView({ uri, width, height }: { uri: string; width: number; h
       style={{ width, height: height * 0.65 }}
       contentFit="contain"
       nativeControls={true}
+      allowsPictureInPicture={false}
     />
   );
 }
