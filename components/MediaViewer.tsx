@@ -27,8 +27,6 @@ interface MediaViewerProps {
   onDelete: (asset: MediaAssetInfo) => void;
 }
 
-const ActiveIndexContext = React.createContext(0);
-
 export default function MediaViewer({ assets, initialIndex, onClose, onDelete }: MediaViewerProps) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -64,36 +62,56 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
 
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50 }).current;
 
-  const renderItem = useCallback(({ item, index }: { item: MediaAssetInfo; index: number }) => (
-    <MediaPage item={item} index={index} width={width} height={height} />
-  ), [width, height]);
+  const renderItem = useCallback(({ item, index }: { item: MediaAssetInfo; index: number }) => {
+    const isActive = index === currentIndex;
+    return (
+      <View style={{ width, height }}>
+        <View style={styles.mediaContainer}>
+          {item.mediaType === "video" ? (
+            isActive ? (
+              <ActiveVideoPlayer asset={item} width={width} height={height} />
+            ) : (
+              <View style={styles.videoLoading}>
+                <Ionicons name="play-circle-outline" size={64} color="rgba(255,255,255,0.4)" />
+              </View>
+            )
+          ) : (
+            <Image
+              source={{ uri: item.uri }}
+              style={styles.fullImage}
+              contentFit="contain"
+            />
+          )}
+        </View>
+      </View>
+    );
+  }, [width, height, currentIndex]);
 
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" />
 
-      <ActiveIndexContext.Provider value={currentIndex}>
-        <FlatList
-          ref={flatListRef}
-          data={assets}
-          renderItem={renderItem}
-          keyExtractor={(item) => item.id}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          initialScrollIndex={initialIndex}
-          getItemLayout={(_, index) => ({
-            length: width,
-            offset: width * index,
-            index,
-          })}
-          onViewableItemsChanged={onViewableItemsChanged}
-          viewabilityConfig={viewabilityConfig}
-          removeClippedSubviews={false}
-          maxToRenderPerBatch={3}
-          windowSize={3}
-        />
-      </ActiveIndexContext.Provider>
+      <FlatList
+        ref={flatListRef}
+        data={assets}
+        renderItem={renderItem}
+        keyExtractor={(item) => item.id}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        initialScrollIndex={initialIndex}
+        getItemLayout={(_, index) => ({
+          length: width,
+          offset: width * index,
+          index,
+        })}
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewabilityConfig}
+        removeClippedSubviews={true}
+        maxToRenderPerBatch={1}
+        windowSize={3}
+        initialNumToRender={1}
+      />
 
       <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 16) }]}>
         <View style={styles.infoSection}>
@@ -149,33 +167,14 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
   );
 }
 
-const MediaPage = React.memo(function MediaPage({ item, index, width, height }: { item: MediaAssetInfo; index: number; width: number; height: number }) {
-  const activeIndex = React.useContext(ActiveIndexContext);
-  const isActive = activeIndex === index;
-
-  return (
-    <View style={{ width, height }}>
-      <View style={styles.mediaContainer}>
-        {item.mediaType === "video" ? (
-          <VideoPlayer asset={item} width={width} height={height} isActive={isActive} />
-        ) : (
-          <Image
-            source={{ uri: item.uri }}
-            style={styles.fullImage}
-            contentFit="contain"
-          />
-        )}
-      </View>
-    </View>
-  );
-});
-
-function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo; width: number; height: number; isActive: boolean }) {
+function ActiveVideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
   const [videoUri, setVideoUri] = React.useState<string | null>(null);
   const [error, setError] = React.useState(false);
 
   React.useEffect(() => {
     let mounted = true;
+    setError(false);
+    setVideoUri(null);
     (async () => {
       try {
         const info = await MediaLibrary.getAssetInfoAsync(asset.id);
@@ -188,14 +187,6 @@ function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo
     })();
     return () => { mounted = false; };
   }, [asset.id]);
-
-  if (!isActive) {
-    return (
-      <View style={styles.videoLoading}>
-        <Ionicons name="play-circle-outline" size={64} color="rgba(255,255,255,0.4)" />
-      </View>
-    );
-  }
 
   if (!videoUri) {
     return (
@@ -214,10 +205,10 @@ function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo
     );
   }
 
-  return <VideoPlayerInner uri={videoUri} width={width} height={height} onError={() => setError(true)} />;
+  return <VideoPlayerView uri={videoUri} width={width} height={height} onError={() => setError(true)} />;
 }
 
-function VideoPlayerInner({ uri, width, height, onError }: { uri: string; width: number; height: number; onError: () => void }) {
+function VideoPlayerView({ uri, width, height, onError }: { uri: string; width: number; height: number; onError: () => void }) {
   const source = React.useMemo(() => ({ uri }), [uri]);
   const player = useVideoPlayer(source, (p) => {
     p.play();

@@ -517,6 +517,18 @@ function NativeGalleryScreen() {
         />
       )}
 
+      {loading && (
+        <View style={styles.loadingOverlay}>
+          <View style={styles.loadingBox}>
+            <ActivityIndicator size="large" color={Colors.primary} />
+            <Text style={styles.loadingBoxTitle}>Loading Your Media</Text>
+            <Text style={styles.loadingBoxText}>
+              Please wait whilst we load your files{assets.length > 0 ? ` (${assets.length}${totalCount > 0 ? ` / ${totalCount}` : ""})` : ""}
+            </Text>
+          </View>
+        </View>
+      )}
+
       {deleting && (
         <View style={styles.deletingOverlay}>
           <View style={styles.deletingBox}>
@@ -629,6 +641,32 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     fontSize: 14,
     color: Colors.textSecondary,
+  },
+  loadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(11, 20, 38, 0.85)",
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 50,
+  },
+  loadingBox: {
+    backgroundColor: Colors.surface,
+    borderRadius: 20,
+    padding: 32,
+    alignItems: "center",
+    gap: 12,
+    marginHorizontal: 40,
+  },
+  loadingBoxTitle: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 18,
+    color: Colors.text,
+  },
+  loadingBoxText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 14,
+    color: Colors.textSecondary,
+    textAlign: "center",
   },
   deletingOverlay: {
     ...StyleSheet.absoluteFillObject,
