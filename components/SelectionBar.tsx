@@ -9,7 +9,9 @@ import { formatFileSize } from "@/lib/media";
 interface SelectionBarProps {
   selectedCount: number;
   totalSize: number;
+  selectedPhotoCount: number;
   onDelete: () => void;
+  onCompress: () => void;
   onSelectAll: () => void;
   onCancel: () => void;
   allSelected: boolean;
@@ -18,7 +20,9 @@ interface SelectionBarProps {
 export default function SelectionBar({
   selectedCount,
   totalSize,
+  selectedPhotoCount,
   onDelete,
+  onCompress,
   onSelectAll,
   onCancel,
   allSelected,
@@ -48,7 +52,6 @@ export default function SelectionBar({
           testID="cancel-selection"
         >
           <Ionicons name="close" size={20} color={Colors.textSecondary} />
-          <Text style={styles.actionText}>Cancel</Text>
         </Pressable>
 
         <Pressable
@@ -64,9 +67,22 @@ export default function SelectionBar({
             size={20}
             color={Colors.primary}
           />
-          <Text style={[styles.actionText, { color: Colors.primary }]}>
-            {allSelected ? "Deselect All" : "Select All"}
+          <Text style={[styles.actionText, { color: Colors.primary }]} numberOfLines={1}>
+            {allSelected ? "Deselect" : "Select all"}
           </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            onCompress();
+          }}
+          style={[styles.compressButton, selectedPhotoCount === 0 && styles.buttonDisabled]}
+          disabled={selectedPhotoCount === 0}
+          testID="compress-selected"
+        >
+          <Ionicons name="contract-outline" size={18} color={Colors.white} />
+          <Text style={styles.compressText} numberOfLines={1}>Compress</Text>
         </Pressable>
 
         <Pressable
@@ -74,12 +90,12 @@ export default function SelectionBar({
             if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
             onDelete();
           }}
-          style={[styles.deleteButton, selectedCount === 0 && styles.deleteButtonDisabled]}
+          style={[styles.deleteButton, selectedCount === 0 && styles.buttonDisabled]}
           disabled={selectedCount === 0}
           testID="delete-selected"
         >
-          <Ionicons name="trash" size={20} color={Colors.white} />
-          <Text style={styles.deleteText}>Delete</Text>
+          <Ionicons name="trash" size={18} color={Colors.white} />
+          <Text style={styles.deleteText} numberOfLines={1}>Delete</Text>
         </Pressable>
       </View>
     </View>
@@ -116,22 +132,37 @@ const styles = StyleSheet.create({
   },
   actionsRow: {
     flexDirection: "row",
-    gap: 10,
+    gap: 8,
   },
   actionButton: {
-    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 12,
+    paddingHorizontal: 12,
     borderRadius: 12,
     backgroundColor: Colors.surfaceHighlight,
     gap: 6,
   },
   actionText: {
     fontFamily: "Inter_600SemiBold",
-    fontSize: 13,
+    fontSize: 12,
     color: Colors.textSecondary,
+  },
+  compressButton: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: Colors.primary,
+    gap: 6,
+  },
+  compressText: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 13,
+    color: Colors.white,
   },
   deleteButton: {
     flex: 1,
@@ -143,7 +174,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.danger,
     gap: 6,
   },
-  deleteButtonDisabled: {
+  buttonDisabled: {
     opacity: 0.4,
   },
   deleteText: {

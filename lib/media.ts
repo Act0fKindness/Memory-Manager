@@ -1,5 +1,24 @@
 import * as MediaLibrary from "expo-media-library";
+import * as ImageManipulator from "expo-image-manipulator";
+import * as FileSystem from "expo-file-system/legacy";
 import { Platform } from "react-native";
+
+export type CompressionQuality = "high" | "medium" | "low";
+
+export interface CompressionPreset {
+  key: CompressionQuality;
+  label: string;
+  description: string;
+  quality: number;
+  maxDimension: number;
+  estimatedRatio: number;
+}
+
+export const COMPRESSION_PRESETS: CompressionPreset[] = [
+  { key: "high",   label: "High quality",   description: "Smaller — visually identical",  quality: 0.8, maxDimension: 3000, estimatedRatio: 0.5 },
+  { key: "medium", label: "Medium quality", description: "Much smaller — barely noticeable", quality: 0.6, maxDimension: 2000, estimatedRatio: 0.25 },
+  { key: "low",    label: "Low quality",    description: "Smallest — visible compression", quality: 0.4, maxDimension: 1280, estimatedRatio: 0.12 },
+];
 
 export type MediaFilter = "all" | "photo" | "video";
 export type SortOption = "newest" | "oldest" | "largest" | "smallest";
@@ -129,4 +148,89 @@ export async function deleteAssets(assetIds: string[]): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export interface CompressionResult {
+  newAssetId: string;
+  newUri: string;
+  newFileSize: number;
+  originalFileSize: number;
+  bytesSaved: number;
+}
+
+export async function compressPhoto(
+  asset: MediaAssetInfo,
+  preset: CompressionPreset,
+): Promise<CompressionResult> {
+  if (asset.mediaType !== "photo") {
+    throw new Error("Only photos can be compressed");
+  }
+
+  const info = await MediaLibrary.getAssetInfoAsync(asset.id, { shouldDownloadFromNetwork: false });
+  const sourceUri = (info as any).localUri || (info as any).uri || asset.uri;
+
+  const longestSide = Math.max(asset.width || 0, asset.height || 0);
+  const actions: ImageManipulator.Action[] = [];
+  if (longestSide > preset.maxDimension && longestSide > 0) {
+    if ((asset.width || 0) >= (asset.height || 0)) {
+      actions.push({ resize: { width: preset.maxDimension } });
+    } else {
+      actions.push({ resize: { height: preset.maxDimension } });
+    }
+  }
+
+  const result = await ImageManipulator.manipulateAsync(sourceUri, actions, {
+    compress: preset.quality,
+    format: ImageManipulator.SaveFormat.JPEG,
+  });
+
+  let measuredNewSize = 0;
+  try {
+    const fi = await FileSystem.getInfoAsync(result.uri, { size: true } as any);
+    measuredNewSize = (fi as any).size || 0;
+  } catch {}
+
+  const originalFileSize = asset.fileSize;
+
+  let newAsset: MediaLibrary.Asset;
+  try {
+    newAsset = await MediaLibrary.createAssetAsync(result.uri);
+  } catch (err) {
+    try {
+      if (result.uri.startsWith("file://") || result.uri.startsWith("/")) {
+        await FileSystem.deleteAsync(result.uri, { idempotent: true });
+      }
+    } catch {}
+    throw err;
+  }
+
+  let oldAssetDeleted = false;
+  try {
+    oldAssetDeleted = await MediaLibrary.deleteAssetsAsync([asset.id]);
+  } catch {
+    oldAssetDeleted = false;
+  }
+
+  try {
+    if (result.uri.startsWith("file://") || result.uri.startsWith("/")) {
+      await FileSystem.deleteAsync(result.uri, { idempotent: true });
+    }
+  } catch {}
+
+  if (!oldAssetDeleted) {
+    try {
+      await MediaLibrary.deleteAssetsAsync([newAsset.id]);
+    } catch {}
+    throw new Error("Could not replace the original photo. It may be protected or sync-locked.");
+  }
+
+  const finalNewSize = measuredNewSize || Math.round(originalFileSize * preset.estimatedRatio);
+
+  return {
+    newAssetId: newAsset.id,
+    newUri: newAsset.uri,
+    newFileSize: finalNewSize,
+    originalFileSize,
+    bytesSaved: Math.max(0, originalFileSize - finalNewSize),
+  };
 }

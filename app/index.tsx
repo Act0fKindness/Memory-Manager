@@ -21,9 +21,11 @@ import {
   MediaFilter,
   MediaAssetInfo,
   SortOption,
+  CompressionPreset,
   fetchMediaPage,
   estimateFileSize,
   deleteAssets,
+  compressPhoto,
   formatFileSize,
   sortAssets,
 } from "@/lib/media";
@@ -33,6 +35,7 @@ import SelectionBar from "@/components/SelectionBar";
 import StorageSummary from "@/components/StorageSummary";
 import MediaViewer from "@/components/MediaViewer";
 import PermissionScreen from "@/components/PermissionScreen";
+import CompressSheet from "@/components/CompressSheet";
 
 const NUM_COLUMNS = 3;
 
@@ -115,6 +118,20 @@ function NativeGalleryScreen() {
   const [deleting, setDeleting] = useState(false);
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [viewingIndex, setViewingIndex] = useState<number | null>(null);
+  const [showBulkCompressSheet, setShowBulkCompressSheet] = useState(false);
+  const [compressingProgress, setCompressingProgress] = useState<{ current: number; total: number; bytesSaved: number } | null>(null);
+
+  const selectedPhotoCount = useMemo(
+    () => assets.filter((a) => selectedIds.has(a.id) && a.mediaType === "photo").length,
+    [assets, selectedIds]
+  );
+  const selectedPhotoSize = useMemo(
+    () =>
+      assets
+        .filter((a) => selectedIds.has(a.id) && a.mediaType === "photo")
+        .reduce((sum, a) => sum + a.fileSize, 0),
+    [assets, selectedIds]
+  );
 
   const loadedRef = useRef(false);
   const loadingRef = useRef(false);
@@ -343,6 +360,144 @@ function NativeGalleryScreen() {
     setSortBy(newSort);
   }, []);
 
+  const replaceAssetInList = useCallback(
+    (oldId: string, newAsset: MediaAssetInfo) => {
+      setAssets((prev) => {
+        const idx = prev.findIndex((a) => a.id === oldId);
+        if (idx === -1) return [newAsset, ...prev.filter((a) => a.id !== oldId)];
+        const next = [...prev];
+        next[idx] = newAsset;
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleSinglePhotoCompress = useCallback(
+    async (asset: MediaAssetInfo, preset: CompressionPreset) => {
+      if (asset.mediaType !== "photo") return;
+      setCompressingProgress({ current: 0, total: 1, bytesSaved: 0 });
+      try {
+        const result = await compressPhoto(asset, preset);
+        const newAsset: MediaAssetInfo = {
+          id: result.newAssetId,
+          uri: result.newUri,
+          filename: asset.filename,
+          mediaType: "photo",
+          width: asset.width,
+          height: asset.height,
+          duration: 0,
+          creationTime: asset.creationTime,
+          modificationTime: Date.now(),
+          fileSize: result.newFileSize,
+        };
+        replaceAssetInList(asset.id, newAsset);
+        setCompressingProgress(null);
+        if (Platform.OS !== "web") {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+        Alert.alert(
+          "Photo compressed",
+          `Saved ${formatFileSize(result.bytesSaved)} (${formatFileSize(result.originalFileSize)} → ${formatFileSize(result.newFileSize)})`
+        );
+      } catch (err) {
+        setCompressingProgress(null);
+        console.error("Compression failed:", err);
+        Alert.alert("Compression failed", "Could not compress this photo. It may be in an unsupported format.");
+      }
+    },
+    [replaceAssetInList]
+  );
+
+  const handleBulkCompressPress = useCallback(() => {
+    if (selectedPhotoCount === 0) return;
+    const hasNonPhotos = Array.from(selectedIds).some((id) => {
+      const a = assets.find((x) => x.id === id);
+      return a && a.mediaType !== "photo";
+    });
+    if (hasNonPhotos) {
+      Alert.alert(
+        "Videos can't be compressed",
+        "Video compression isn't available in this version. Only the selected photos will be compressed.",
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: "Continue", onPress: () => setShowBulkCompressSheet(true) },
+        ]
+      );
+    } else {
+      setShowBulkCompressSheet(true);
+    }
+  }, [selectedPhotoCount, selectedIds, assets]);
+
+  const handleBulkCompressConfirm = useCallback(
+    async (preset: CompressionPreset) => {
+      setShowBulkCompressSheet(false);
+      const photosToCompress = assets.filter(
+        (a) => selectedIds.has(a.id) && a.mediaType === "photo"
+      );
+      if (photosToCompress.length === 0) return;
+
+      setSelectMode(false);
+      setSelectedIds(new Set());
+
+      let totalSaved = 0;
+      let successCount = 0;
+      let failCount = 0;
+      setCompressingProgress({ current: 0, total: photosToCompress.length, bytesSaved: 0 });
+
+      for (let i = 0; i < photosToCompress.length; i++) {
+        const photo = photosToCompress[i];
+        try {
+          const result = await compressPhoto(photo, preset);
+          const newAsset: MediaAssetInfo = {
+            id: result.newAssetId,
+            uri: result.newUri,
+            filename: photo.filename,
+            mediaType: "photo",
+            width: photo.width,
+            height: photo.height,
+            duration: 0,
+            creationTime: photo.creationTime,
+            modificationTime: Date.now(),
+            fileSize: result.newFileSize,
+          };
+          replaceAssetInList(photo.id, newAsset);
+          totalSaved += result.bytesSaved;
+          successCount++;
+        } catch (err) {
+          console.error("Compression failed for", photo.filename, err);
+          failCount++;
+        }
+        setCompressingProgress({
+          current: i + 1,
+          total: photosToCompress.length,
+          bytesSaved: totalSaved,
+        });
+      }
+
+      setCompressingProgress(null);
+      if (Platform.OS !== "web") {
+        Haptics.notificationAsync(
+          successCount === 0
+            ? Haptics.NotificationFeedbackType.Error
+            : Haptics.NotificationFeedbackType.Success
+        );
+      }
+      if (successCount === 0) {
+        Alert.alert(
+          "Compression failed",
+          `Could not compress any of the ${failCount} photo${failCount !== 1 ? "s" : ""}.`
+        );
+      } else {
+        Alert.alert(
+          "Compression complete",
+          `Compressed ${successCount} photo${successCount !== 1 ? "s" : ""}${failCount > 0 ? ` (${failCount} failed)` : ""}. Saved ${formatFileSize(totalSaved)} of storage.`
+        );
+      }
+    },
+    [assets, selectedIds, replaceAssetInList]
+  );
+
   if (!permission) {
     return (
       <View style={styles.loadingContainer}>
@@ -510,7 +665,9 @@ function NativeGalleryScreen() {
         <SelectionBar
           selectedCount={selectedIds.size}
           totalSize={selectedSize}
+          selectedPhotoCount={selectedPhotoCount}
           onDelete={handleDelete}
+          onCompress={handleBulkCompressPress}
           onSelectAll={handleSelectAll}
           onCancel={handleCancelSelection}
           allSelected={allSelected}
@@ -538,11 +695,41 @@ function NativeGalleryScreen() {
         </View>
       )}
 
+      <CompressSheet
+        visible={showBulkCompressSheet}
+        totalOriginalSize={selectedPhotoSize}
+        itemCount={selectedPhotoCount}
+        onClose={() => setShowBulkCompressSheet(false)}
+        onConfirm={handleBulkCompressConfirm}
+      />
+
+      {compressingProgress && (
+        <View style={styles.deletingOverlay}>
+          <View style={styles.deletingBox}>
+            <ActivityIndicator size="large" color={Colors.primary} />
+            <Text style={styles.deletingText}>
+              {compressingProgress.total > 1
+                ? `Compressing ${compressingProgress.current} of ${compressingProgress.total}...`
+                : "Compressing photo..."}
+            </Text>
+            {compressingProgress.bytesSaved > 0 && (
+              <Text style={styles.loadingBoxText}>
+                Saved so far: {formatFileSize(compressingProgress.bytesSaved)}
+              </Text>
+            )}
+          </View>
+        </View>
+      )}
+
       {viewingIndex !== null && (
         <MediaViewer
           assets={filteredAssets}
           initialIndex={viewingIndex}
           onClose={() => setViewingIndex(null)}
+          onCompress={async (asset, preset) => {
+            setViewingIndex(null);
+            await handleSinglePhotoCompress(asset, preset);
+          }}
           onDelete={async (asset) => {
             try {
               const success = await deleteAssets([asset.id]);

@@ -18,25 +18,39 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as MediaLibrary from "expo-media-library";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
-import { MediaAssetInfo, formatFileSize, formatDuration } from "@/lib/media";
+import { MediaAssetInfo, formatFileSize, formatDuration, CompressionPreset } from "@/lib/media";
+import CompressSheet from "@/components/CompressSheet";
 
 interface MediaViewerProps {
   assets: MediaAssetInfo[];
   initialIndex: number;
   onClose: () => void;
   onDelete: (asset: MediaAssetInfo) => void;
+  onCompress: (asset: MediaAssetInfo, preset: CompressionPreset) => void;
 }
 
 const ActiveIndexContext = React.createContext(0);
 
-export default function MediaViewer({ assets, initialIndex, onClose, onDelete }: MediaViewerProps) {
+export default function MediaViewer({ assets, initialIndex, onClose, onDelete, onCompress }: MediaViewerProps) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [currentIndex, setCurrentIndex] = React.useState(initialIndex);
+  const [showCompressSheet, setShowCompressSheet] = React.useState(false);
   const flatListRef = useRef<FlatList>(null);
 
   const currentAsset = assets[currentIndex] || assets[0];
   const isVideo = currentAsset?.mediaType === "video";
+  const isPhoto = currentAsset?.mediaType === "photo";
+
+  const handleCompressPress = () => {
+    if (Platform.OS !== "web") Haptics.selectionAsync();
+    setShowCompressSheet(true);
+  };
+
+  const handleCompressConfirm = (preset: CompressionPreset) => {
+    setShowCompressSheet(false);
+    onCompress(currentAsset, preset);
+  };
 
   const handleDelete = () => {
     if (Platform.OS !== "web") {
@@ -133,6 +147,19 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
             <Text style={styles.actionLabel}>Close</Text>
           </Pressable>
 
+          {isPhoto && (
+            <Pressable
+              style={styles.actionButton}
+              onPress={handleCompressPress}
+              testID="compress-viewer"
+            >
+              <View style={[styles.actionCircle, styles.compressCircle]}>
+                <Ionicons name="contract-outline" size={22} color={Colors.white} />
+              </View>
+              <Text style={[styles.actionLabel, styles.compressLabel]}>Compress</Text>
+            </Pressable>
+          )}
+
           <Pressable
             style={styles.actionButton}
             onPress={handleDelete}
@@ -145,6 +172,14 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete }:
           </Pressable>
         </View>
       </View>
+
+      <CompressSheet
+        visible={showCompressSheet}
+        totalOriginalSize={currentAsset?.fileSize || 0}
+        itemCount={1}
+        onClose={() => setShowCompressSheet(false)}
+        onConfirm={handleCompressConfirm}
+      />
     </View>
   );
 }
@@ -318,6 +353,9 @@ const styles = StyleSheet.create({
   deleteCircle: {
     backgroundColor: "rgba(255, 107, 107, 0.3)",
   },
+  compressCircle: {
+    backgroundColor: "rgba(0, 201, 167, 0.3)",
+  },
   actionLabel: {
     fontFamily: "Inter_500Medium",
     fontSize: 11,
@@ -325,5 +363,8 @@ const styles = StyleSheet.create({
   },
   deleteLabel: {
     color: Colors.accent,
+  },
+  compressLabel: {
+    color: Colors.primary,
   },
 });

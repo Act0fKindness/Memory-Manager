@@ -14,6 +14,8 @@ A mobile app built with Expo that allows users to browse their device's photo/vi
 - expo-media-library - Access device photo/video library
 - expo-image - Efficient image rendering
 - expo-video ~3.0.16 - Video playback (useVideoPlayer + VideoView, compatible with SDK 54)
+- expo-image-manipulator ~14.0.8 - Photo compression/resize (SDK 54 compatible — do NOT install latest)
+- expo-file-system - Used via /legacy import to read compressed file size
 - expo-haptics - Haptic feedback on interactions
 - @expo-google-fonts/inter - Custom font
 - @tanstack/react-query - Query client (available but not primary for this app)
@@ -26,12 +28,13 @@ app/
   index.tsx         - Main gallery screen with loading overlay
 
 components/
-  MediaViewer.tsx   - Full-screen media preview with swipe navigation, video playback
+  MediaViewer.tsx   - Full-screen media preview with swipe navigation, video playback, photo Compress button
   MediaThumbnail.tsx - Individual media item with size overlay
   PermissionScreen.tsx - Permission request UI
-  SelectionBar.tsx  - Bottom bar for delete/select actions
+  SelectionBar.tsx  - Bottom bar for delete/compress/select actions
   SortBar.tsx       - Sort options (size, date, name)
   StorageSummary.tsx - Storage summary with integrated filter tabs (All/Photos/Videos)
+  CompressSheet.tsx - Bottom-sheet modal with 3 compression presets (high/medium/low quality)
 
 lib/
   media.ts          - Media library utilities (fetch, delete, format, estimateFileSize)
