@@ -141,6 +141,92 @@ export function sortAssets(assets: MediaAssetInfo[], sortBy: SortOption): MediaA
   }
 }
 
+export interface DuplicateGroup {
+  id: string;
+  assets: MediaAssetInfo[];
+  recommendedKeepId: string;
+  potentialSavings: number;
+  reason: "burst" | "exact-copy";
+}
+
+const BURST_WINDOW_MS = 5000;
+
+export function findDuplicateGroups(assets: MediaAssetInfo[]): DuplicateGroup[] {
+  const photos = assets.filter((a) => a.mediaType === "photo" && a.width > 0 && a.height > 0);
+  if (photos.length < 2) return [];
+
+  const buckets = new Map<string, MediaAssetInfo[]>();
+  for (const p of photos) {
+    const key = `${p.width}x${p.height}`;
+    const arr = buckets.get(key);
+    if (arr) arr.push(p);
+    else buckets.set(key, [p]);
+  }
+
+  const groups: DuplicateGroup[] = [];
+
+  for (const bucket of buckets.values()) {
+    if (bucket.length < 2) continue;
+
+    const exactBySize = new Map<number, MediaAssetInfo[]>();
+    for (const a of bucket) {
+      if (a.fileSize <= 0) continue;
+      const arr = exactBySize.get(a.fileSize);
+      if (arr) arr.push(a);
+      else exactBySize.set(a.fileSize, [a]);
+    }
+    const usedExact = new Set<string>();
+    for (const arr of exactBySize.values()) {
+      if (arr.length < 2) continue;
+      for (const a of arr) usedExact.add(a.id);
+      const recommendedKeepId = arr[0].id;
+      const totalSize = arr.reduce((s, a) => s + a.fileSize, 0);
+      const keepSize = arr.find((a) => a.id === recommendedKeepId)?.fileSize ?? 0;
+      groups.push({
+        id: `exact-${arr[0].id}`,
+        assets: arr,
+        recommendedKeepId,
+        potentialSavings: Math.max(0, totalSize - keepSize),
+        reason: "exact-copy",
+      });
+    }
+
+    const remaining = bucket
+      .filter((a) => !usedExact.has(a.id))
+      .sort((a, b) => a.creationTime - b.creationTime);
+
+    let i = 0;
+    while (i < remaining.length) {
+      const cluster: MediaAssetInfo[] = [remaining[i]];
+      let j = i + 1;
+      while (
+        j < remaining.length &&
+        remaining[j].creationTime - cluster[cluster.length - 1].creationTime <= BURST_WINDOW_MS
+      ) {
+        cluster.push(remaining[j]);
+        j++;
+      }
+      if (cluster.length >= 2) {
+        const recommended = cluster.reduce((best, cur) =>
+          cur.fileSize > best.fileSize ? cur : best
+        );
+        const totalSize = cluster.reduce((s, a) => s + a.fileSize, 0);
+        groups.push({
+          id: `burst-${cluster[0].id}`,
+          assets: cluster,
+          recommendedKeepId: recommended.id,
+          potentialSavings: Math.max(0, totalSize - recommended.fileSize),
+          reason: "burst",
+        });
+      }
+      i = j;
+    }
+  }
+
+  groups.sort((a, b) => b.potentialSavings - a.potentialSavings);
+  return groups;
+}
+
 export async function deleteAssets(assetIds: string[]): Promise<boolean> {
   try {
     const result = await MediaLibrary.deleteAssetsAsync(assetIds);

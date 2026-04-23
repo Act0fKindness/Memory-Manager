@@ -1,0 +1,266 @@
+import React from "react";
+import { View, StyleSheet, Text, Pressable, Platform } from "react-native";
+import { Image } from "expo-image";
+import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
+import Colors from "@/constants/colors";
+import { DuplicateGroup, MediaAssetInfo, formatFileSize } from "@/lib/media";
+
+interface Props {
+  group: DuplicateGroup;
+  selectedToDelete: Set<string>;
+  onToggleAsset: (assetId: string) => void;
+  onSetKeep: (groupId: string, assetId: string) => void;
+  onDeleteOthers: (group: DuplicateGroup) => void;
+}
+
+export default function DuplicateGroupCard({
+  group,
+  selectedToDelete,
+  onToggleAsset,
+  onSetKeep,
+  onDeleteOthers,
+}: Props) {
+  const reasonLabel = group.reason === "burst" ? "Burst / similar shots" : "Exact copies";
+
+  return (
+    <View style={styles.container} testID={`duplicate-group-${group.id}`}>
+      <View style={styles.header}>
+        <View style={styles.headerLeft}>
+          <View style={styles.badge}>
+            <Ionicons
+              name={group.reason === "burst" ? "copy-outline" : "duplicate-outline"}
+              size={12}
+              color={Colors.primary}
+            />
+            <Text style={styles.badgeText}>{reasonLabel}</Text>
+          </View>
+          <Text style={styles.countText}>
+            {group.assets.length} photos · save {formatFileSize(group.potentialSavings)}
+          </Text>
+        </View>
+        <Pressable
+          style={styles.deleteBtn}
+          onPress={() => {
+            if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            onDeleteOthers(group);
+          }}
+          testID={`delete-others-${group.id}`}
+        >
+          <Ionicons name="trash-outline" size={14} color={Colors.white} />
+          <Text style={styles.deleteBtnText}>Keep 1</Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.thumbsRow}>
+        {group.assets.map((asset) => {
+          const isKeep = asset.id === group.recommendedKeepId;
+          const willDelete = selectedToDelete.has(asset.id);
+          return (
+            <DuplicateThumb
+              key={asset.id}
+              asset={asset}
+              isKeep={isKeep}
+              willDelete={willDelete}
+              onTap={() => onToggleAsset(asset.id)}
+              onLongPress={() => onSetKeep(group.id, asset.id)}
+            />
+          );
+        })}
+      </View>
+
+      <Text style={styles.hint}>
+        Tap to toggle delete · Long-press to mark as the one to keep
+      </Text>
+    </View>
+  );
+}
+
+function DuplicateThumb({
+  asset,
+  isKeep,
+  willDelete,
+  onTap,
+  onLongPress,
+}: {
+  asset: MediaAssetInfo;
+  isKeep: boolean;
+  willDelete: boolean;
+  onTap: () => void;
+  onLongPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={() => {
+        if (Platform.OS !== "web") Haptics.selectionAsync();
+        onTap();
+      }}
+      onLongPress={() => {
+        if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        onLongPress();
+      }}
+      style={styles.thumbWrap}
+      testID={`duplicate-thumb-${asset.id}`}
+    >
+      <Image
+        source={{ uri: asset.uri }}
+        style={styles.thumb}
+        contentFit="cover"
+        recyclingKey={asset.id}
+      />
+      {isKeep && (
+        <View style={styles.keepBadge}>
+          <Ionicons name="star" size={10} color={Colors.white} />
+          <Text style={styles.keepBadgeText}>Keep</Text>
+        </View>
+      )}
+      {willDelete && (
+        <View style={styles.deleteOverlay}>
+          <View style={styles.deleteIcon}>
+            <Ionicons name="trash" size={16} color={Colors.white} />
+          </View>
+        </View>
+      )}
+      <View style={styles.sizeLabel}>
+        <Text style={styles.sizeText}>
+          {asset.fileSize > 0 ? formatFileSize(asset.fileSize) : "..."}
+        </Text>
+      </View>
+      {isKeep && <View style={styles.keepBorder} />}
+      {willDelete && <View style={styles.deleteBorder} />}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    padding: 12,
+  },
+  header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 10,
+  },
+  headerLeft: {
+    flex: 1,
+    gap: 4,
+  },
+  badge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    alignSelf: "flex-start",
+    backgroundColor: "rgba(0, 201, 167, 0.15)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  badgeText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 10,
+    color: Colors.primary,
+  },
+  countText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  deleteBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: Colors.danger,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  deleteBtnText: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 12,
+    color: Colors.white,
+  },
+  thumbsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  thumbWrap: {
+    width: 88,
+    height: 88,
+    borderRadius: 8,
+    overflow: "hidden",
+    backgroundColor: Colors.surfaceLight,
+  },
+  thumb: {
+    width: "100%",
+    height: "100%",
+  },
+  keepBadge: {
+    position: "absolute",
+    top: 4,
+    left: 4,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  keepBadgeText: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 9,
+    color: Colors.white,
+  },
+  deleteOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(255, 71, 87, 0.35)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  deleteIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: Colors.danger,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sizeLabel: {
+    position: "absolute",
+    bottom: 3,
+    right: 3,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    borderRadius: 3,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  sizeText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 9,
+    color: Colors.white,
+  },
+  keepBorder: {
+    ...StyleSheet.absoluteFillObject,
+    borderWidth: 2,
+    borderColor: Colors.primary,
+    borderRadius: 8,
+  },
+  deleteBorder: {
+    ...StyleSheet.absoluteFillObject,
+    borderWidth: 2,
+    borderColor: Colors.danger,
+    borderRadius: 8,
+  },
+  hint: {
+    marginTop: 8,
+    fontFamily: "Inter_400Regular",
+    fontSize: 11,
+    color: Colors.textMuted,
+  },
+});

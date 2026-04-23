@@ -16,6 +16,7 @@ import * as MediaLibrary from "expo-media-library";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { useRouter } from "expo-router";
 import Colors from "@/constants/colors";
 import {
   MediaFilter,
@@ -104,6 +105,7 @@ export default function GalleryScreen() {
 function NativeGalleryScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const router = useRouter();
   const topInset = insets.top;
 
   const [permission, requestPermission] = MediaLibrary.usePermissions();
@@ -543,6 +545,25 @@ function NativeGalleryScreen() {
         activeFilter={filter}
         onFilterChange={handleFilterChange}
       />
+      <Pressable
+        style={styles.duplicatesEntry}
+        onPress={() => {
+          if (Platform.OS !== "web") Haptics.selectionAsync();
+          router.push("/duplicates");
+        }}
+        testID="open-duplicates"
+      >
+        <View style={styles.duplicatesIcon}>
+          <Ionicons name="copy" size={18} color={Colors.warning} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.duplicatesTitle}>Find duplicate photos</Text>
+          <Text style={styles.duplicatesSubtitle}>
+            Group bursts and copies, free up space in one tap
+          </Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
+      </Pressable>
       <SortBar activeSort={sortBy} onSortChange={handleSortChange} />
       {selectMode && (
         <View style={styles.selectModeHeader}>
@@ -806,6 +827,35 @@ const styles = StyleSheet.create({
     marginBottom: 4,
     backgroundColor: "rgba(0, 201, 167, 0.1)",
     borderRadius: 8,
+  },
+  duplicatesEntry: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    padding: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: Colors.surface,
+    borderRadius: 14,
+  },
+  duplicatesIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: "rgba(255, 165, 2, 0.15)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  duplicatesTitle: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 14,
+    color: Colors.text,
+  },
+  duplicatesSubtitle: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
   },
   selectModeText: {
     fontFamily: "Inter_500Medium",

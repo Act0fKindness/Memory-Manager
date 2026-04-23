@@ -1,0 +1,545 @@
+import React, { useEffect, useMemo, useState, useCallback } from "react";
+import {
+  View,
+  StyleSheet,
+  Text,
+  Pressable,
+  FlatList,
+  ActivityIndicator,
+  Alert,
+  Platform,
+  InteractionManager,
+} from "react-native";
+import * as MediaLibrary from "expo-media-library";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
+import { Stack, useRouter } from "expo-router";
+import Colors from "@/constants/colors";
+import {
+  MediaAssetInfo,
+  DuplicateGroup,
+  fetchMediaPage,
+  estimateFileSize,
+  findDuplicateGroups,
+  deleteAssets,
+  formatFileSize,
+} from "@/lib/media";
+import DuplicateGroupCard from "@/components/DuplicateGroupCard";
+
+export default function DuplicatesScreen() {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const [permission] = MediaLibrary.usePermissions();
+
+  const [assets, setAssets] = useState<MediaAssetInfo[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [scanned, setScanned] = useState(false);
+  const [groups, setGroups] = useState<DuplicateGroup[]>([]);
+  const [keepOverrides, setKeepOverrides] = useState<Record<string, string>>({});
+  const [selectedToDelete, setSelectedToDelete] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
+
+  const scanLibrary = useCallback(async () => {
+    setScanning(true);
+    setScanned(false);
+    try {
+      let cursor: string | undefined;
+      let hasMore = true;
+      const all: MediaAssetInfo[] = [];
+
+      while (hasMore) {
+        const page = await fetchMediaPage("photo", cursor, 200);
+        for (const a of page.assets) {
+          all.push({
+            id: a.id,
+            uri: a.uri,
+            filename: a.filename,
+            mediaType: a.mediaType,
+            width: a.width,
+            height: a.height,
+            duration: a.duration,
+            creationTime: a.creationTime,
+            modificationTime: a.modificationTime,
+            fileSize: estimateFileSize(a),
+          });
+        }
+        cursor = page.endCursor;
+        hasMore = page.hasNextPage;
+        if (hasMore) {
+          await new Promise<void>((r) => InteractionManager.runAfterInteractions(() => r()));
+        }
+      }
+
+      setAssets(all);
+      const found = findDuplicateGroups(all);
+      setGroups(found);
+      setKeepOverrides({});
+
+      const initialSelection = new Set<string>();
+      for (const g of found) {
+        for (const a of g.assets) {
+          if (a.id !== g.recommendedKeepId) initialSelection.add(a.id);
+        }
+      }
+      setSelectedToDelete(initialSelection);
+    } catch (err) {
+      console.error("Duplicate scan failed:", err);
+    } finally {
+      setScanning(false);
+      setScanned(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (permission?.granted) {
+      scanLibrary();
+    }
+  }, [permission?.granted, scanLibrary]);
+
+  const effectiveGroups = useMemo(
+    () =>
+      groups.map((g) => {
+        const override = keepOverrides[g.id];
+        const overrideValid = !!override && g.assets.some((a) => a.id === override);
+        const baseValid = g.assets.some((a) => a.id === g.recommendedKeepId);
+        let keepId: string;
+        if (overrideValid) {
+          keepId = override!;
+        } else if (baseValid) {
+          keepId = g.recommendedKeepId;
+        } else {
+          const fallback = g.assets.reduce(
+            (best, cur) => (cur.fileSize > best.fileSize ? cur : best),
+            g.assets[0]
+          );
+          keepId = fallback.id;
+        }
+        const totalSize = g.assets.reduce((s, a) => s + a.fileSize, 0);
+        const keepSize = g.assets.find((a) => a.id === keepId)?.fileSize ?? 0;
+        return {
+          ...g,
+          recommendedKeepId: keepId,
+          potentialSavings: Math.max(0, totalSize - keepSize),
+        };
+      }),
+    [groups, keepOverrides]
+  );
+
+  const totalDuplicateCount = useMemo(
+    () => effectiveGroups.reduce((s, g) => s + g.assets.length, 0),
+    [effectiveGroups]
+  );
+
+  const totalPotentialSavings = useMemo(() => {
+    return effectiveGroups.reduce((s, g) => {
+      const keepSize = g.assets.find((a) => a.id === g.recommendedKeepId)?.fileSize ?? 0;
+      const total = g.assets.reduce((acc, a) => acc + a.fileSize, 0);
+      return s + Math.max(0, total - keepSize);
+    }, 0);
+  }, [effectiveGroups]);
+
+  const selectedSize = useMemo(() => {
+    let sum = 0;
+    for (const g of effectiveGroups) {
+      for (const a of g.assets) {
+        if (selectedToDelete.has(a.id)) sum += a.fileSize;
+      }
+    }
+    return sum;
+  }, [effectiveGroups, selectedToDelete]);
+
+  const handleToggleAsset = useCallback((assetId: string) => {
+    setSelectedToDelete((prev) => {
+      const next = new Set(prev);
+      if (next.has(assetId)) next.delete(assetId);
+      else next.add(assetId);
+      return next;
+    });
+  }, []);
+
+  const handleSetKeep = useCallback((groupId: string, assetId: string) => {
+    setKeepOverrides((prev) => ({ ...prev, [groupId]: assetId }));
+    setSelectedToDelete((prev) => {
+      const group = groups.find((g) => g.id === groupId);
+      if (!group) return prev;
+      const next = new Set(prev);
+      for (const a of group.assets) {
+        if (a.id === assetId) next.delete(a.id);
+        else next.add(a.id);
+      }
+      return next;
+    });
+  }, [groups]);
+
+  const handleDeleteOthersInGroup = useCallback(
+    (group: DuplicateGroup) => {
+      const keepId = group.recommendedKeepId;
+      const keepInGroup = group.assets.some((a) => a.id === keepId);
+      if (!keepInGroup || group.assets.length < 2) return;
+      const idsToDelete = group.assets.filter((a) => a.id !== keepId).map((a) => a.id);
+      if (idsToDelete.length === 0) return;
+      const sizeToFree = group.assets
+        .filter((a) => a.id !== keepId)
+        .reduce((s, a) => s + a.fileSize, 0);
+
+      Alert.alert(
+        "Delete duplicates",
+        `Delete ${idsToDelete.length} duplicate${idsToDelete.length > 1 ? "s" : ""} and free up ${formatFileSize(sizeToFree)}?`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Delete",
+            style: "destructive",
+            onPress: async () => {
+              setDeleting(true);
+              const ok = await deleteAssets(idsToDelete);
+              if (ok) {
+                const idSet = new Set(idsToDelete);
+                setAssets((prev) => prev.filter((a) => !idSet.has(a.id)));
+                setGroups((prev) => prev.filter((g) => g.id !== group.id));
+                setKeepOverrides((prev) => {
+                  if (!(group.id in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[group.id];
+                  return next;
+                });
+                setSelectedToDelete((prev) => {
+                  const next = new Set(prev);
+                  for (const id of idsToDelete) next.delete(id);
+                  return next;
+                });
+                if (Platform.OS !== "web") {
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                }
+              } else {
+                Alert.alert("Error", "Some items could not be deleted.");
+              }
+              setDeleting(false);
+            },
+          },
+        ]
+      );
+    },
+    []
+  );
+
+  const handleDeleteAllSelected = useCallback(() => {
+    if (selectedToDelete.size === 0) return;
+    const ids = Array.from(selectedToDelete);
+    Alert.alert(
+      "Delete duplicates",
+      `Delete ${ids.length} photo${ids.length > 1 ? "s" : ""} and free up ${formatFileSize(selectedSize)}?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            setDeleting(true);
+            const ok = await deleteAssets(ids);
+            if (ok) {
+              const idSet = new Set(ids);
+              const nextGroups = groups
+                .map((g) => {
+                  const remaining = g.assets.filter((a) => !idSet.has(a.id));
+                  if (remaining.length < 2) return null;
+                  const recommended = remaining.some((a) => a.id === g.recommendedKeepId)
+                    ? g.recommendedKeepId
+                    : remaining.reduce(
+                        (best, cur) => (cur.fileSize > best.fileSize ? cur : best),
+                        remaining[0]
+                      ).id;
+                  return { ...g, assets: remaining, recommendedKeepId: recommended };
+                })
+                .filter((g): g is DuplicateGroup => g !== null);
+              const survivingGroupIds = new Set(nextGroups.map((g) => g.id));
+              const nextOverrides: Record<string, string> = {};
+              for (const [gid, aid] of Object.entries(keepOverrides)) {
+                if (survivingGroupIds.has(gid) && !idSet.has(aid)) nextOverrides[gid] = aid;
+              }
+
+              setAssets((prev) => prev.filter((a) => !idSet.has(a.id)));
+              setGroups(nextGroups);
+              setKeepOverrides(nextOverrides);
+              setSelectedToDelete(new Set());
+              if (Platform.OS !== "web") {
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              }
+            } else {
+              Alert.alert("Error", "Some items could not be deleted.");
+            }
+            setDeleting(false);
+          },
+        },
+      ]
+    );
+  }, [selectedToDelete, selectedSize, groups, keepOverrides]);
+
+  if (!permission?.granted) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top + 20 }]}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <Header onBack={() => router.back()} insetTop={insets.top} />
+        <View style={styles.center}>
+          <Text style={styles.emptyText}>Photo permission is required to scan for duplicates.</Text>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <Header onBack={() => router.back()} insetTop={insets.top} />
+
+      <FlatList
+        data={effectiveGroups}
+        keyExtractor={(g) => g.id}
+        renderItem={({ item }) => (
+          <DuplicateGroupCard
+            group={item}
+            selectedToDelete={selectedToDelete}
+            onToggleAsset={handleToggleAsset}
+            onSetKeep={handleSetKeep}
+            onDeleteOthers={handleDeleteOthersInGroup}
+          />
+        )}
+        ListHeaderComponent={
+          <View style={styles.summary}>
+            {scanning ? (
+              <View style={styles.scanRow}>
+                <ActivityIndicator color={Colors.primary} />
+                <Text style={styles.summaryText}>
+                  Scanning your library... {assets.length > 0 ? `(${assets.length} photos)` : ""}
+                </Text>
+              </View>
+            ) : (
+              <>
+                <Text style={styles.summaryTitle}>
+                  {effectiveGroups.length === 0
+                    ? "No duplicates found"
+                    : `${effectiveGroups.length} duplicate group${effectiveGroups.length > 1 ? "s" : ""}`}
+                </Text>
+                <Text style={styles.summarySubtitle}>
+                  {effectiveGroups.length === 0
+                    ? "Your photo library looks tidy."
+                    : `${totalDuplicateCount} photos · up to ${formatFileSize(totalPotentialSavings)} can be freed`}
+                </Text>
+                <Pressable style={styles.rescanBtn} onPress={scanLibrary} testID="rescan-btn">
+                  <Ionicons name="refresh" size={14} color={Colors.primary} />
+                  <Text style={styles.rescanText}>Rescan</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+        }
+        ListEmptyComponent={
+          !scanning && scanned ? (
+            <View style={styles.center}>
+              <Ionicons name="checkmark-circle" size={56} color={Colors.success} />
+              <Text style={styles.emptyTitle}>You're all clean</Text>
+              <Text style={styles.emptyText}>
+                We didn't find any obvious duplicate or burst photos in your library.
+              </Text>
+            </View>
+          ) : null
+        }
+        contentContainerStyle={{
+          paddingBottom: selectedToDelete.size > 0 ? 120 + insets.bottom : 24 + insets.bottom,
+        }}
+        showsVerticalScrollIndicator={false}
+      />
+
+      {selectedToDelete.size > 0 && (
+        <View
+          style={[
+            styles.actionBar,
+            { paddingBottom: Math.max(insets.bottom, 16) },
+          ]}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={styles.actionBarTitle}>
+              {selectedToDelete.size} selected
+            </Text>
+            <Text style={styles.actionBarSubtitle}>
+              Free up {formatFileSize(selectedSize)}
+            </Text>
+          </View>
+          <Pressable
+            style={styles.actionBarBtn}
+            onPress={handleDeleteAllSelected}
+            testID="delete-all-selected"
+          >
+            <Ionicons name="trash" size={16} color={Colors.white} />
+            <Text style={styles.actionBarBtnText}>Delete</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {deleting && (
+        <View style={styles.overlay}>
+          <View style={styles.overlayBox}>
+            <ActivityIndicator color={Colors.primary} size="large" />
+            <Text style={styles.overlayText}>Deleting duplicates...</Text>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function Header({ onBack, insetTop }: { onBack: () => void; insetTop: number }) {
+  return (
+    <View style={[styles.header, { paddingTop: insetTop + 8 }]}>
+      <Pressable onPress={onBack} style={styles.headerBtn} testID="back-btn">
+        <Ionicons name="chevron-back" size={24} color={Colors.text} />
+      </Pressable>
+      <Text style={styles.headerTitle}>Duplicates</Text>
+      <View style={styles.headerBtn} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    paddingBottom: 12,
+  },
+  headerBtn: {
+    width: 40,
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerTitle: {
+    flex: 1,
+    textAlign: "center",
+    fontFamily: "Inter_700Bold",
+    fontSize: 18,
+    color: Colors.text,
+  },
+  summary: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    padding: 16,
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+  },
+  summaryTitle: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 20,
+    color: Colors.text,
+  },
+  summarySubtitle: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 4,
+  },
+  summaryText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 14,
+    color: Colors.textSecondary,
+  },
+  scanRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  rescanBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    alignSelf: "flex-start",
+    marginTop: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: "rgba(0, 201, 167, 0.15)",
+  },
+  rescanText: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 12,
+    color: Colors.primary,
+  },
+  center: {
+    paddingHorizontal: 32,
+    paddingVertical: 48,
+    alignItems: "center",
+    gap: 8,
+  },
+  emptyTitle: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 18,
+    color: Colors.text,
+    marginTop: 8,
+  },
+  emptyText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 14,
+    color: Colors.textSecondary,
+    textAlign: "center",
+  },
+  actionBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    backgroundColor: Colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+    gap: 12,
+  },
+  actionBarTitle: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 15,
+    color: Colors.text,
+  },
+  actionBarSubtitle: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  actionBarBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: Colors.danger,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  actionBarBtnText: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 14,
+    color: Colors.white,
+  },
+  overlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: Colors.overlay,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  overlayBox: {
+    backgroundColor: Colors.surface,
+    paddingVertical: 24,
+    paddingHorizontal: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    gap: 12,
+  },
+  overlayText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 14,
+    color: Colors.text,
+  },
+});
