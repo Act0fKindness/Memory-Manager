@@ -24,6 +24,11 @@ import {
   deleteAssets,
   formatFileSize,
 } from "@/lib/media";
+import {
+  computeHashesForAssets,
+  pruneHashCache,
+  ImageHash,
+} from "@/lib/imageHash";
 import DuplicateGroupCard from "@/components/DuplicateGroupCard";
 
 export default function DuplicatesScreen() {
@@ -32,6 +37,11 @@ export default function DuplicatesScreen() {
   const [permission] = MediaLibrary.usePermissions();
 
   const [scanning, setScanning] = useState(false);
+  const [scanPhase, setScanPhase] = useState<"idle" | "listing" | "fingerprinting" | "matching">("idle");
+  const [hashProgress, setHashProgress] = useState<{ processed: number; total: number }>({
+    processed: 0,
+    total: 0,
+  });
   const [scanned, setScanned] = useState(false);
   const [scanCount, setScanCount] = useState(0);
   const [scanTotal, setScanTotal] = useState(0);
@@ -55,7 +65,8 @@ export default function DuplicatesScreen() {
     setGroups([]);
     setKeepOverrides({});
     setSelectedToDelete(new Set());
-
+    setScanPhase("listing");
+    setHashProgress({ processed: 0, total: 0 });
     try {
       let cursor: string | undefined;
       let hasMore = true;
@@ -90,7 +101,32 @@ export default function DuplicatesScreen() {
       }
 
       setScanning(false);
+
+      setScanPhase("fingerprinting");
+      setHashProgress({ processed: 0, total: all.length });
+      let hashes: Map<string, ImageHash> = new Map();
+      try {
+        hashes = await computeHashesForAssets(
+          all.map((a) => ({
+            id: a.id,
+            uri: a.uri,
+            modificationTime: a.modificationTime,
+            mediaType: a.mediaType,
+          })),
+          (p) => {
+            if (isStale()) return;
+            setHashProgress({ processed: p.processed, total: p.total });
+          },
+        );
+        pruneHashCache(new Set(all.map((a) => a.id))).catch(() => {});
+      } catch (err) {
+        console.warn("Perceptual hashing failed, falling back to heuristic only:", err);
+      }
+      if (isStale()) return;
+
+      setScanPhase("matching");
       setAnalyzing(true);
+      setKeepOverrides({});
 
       const selection = new Set<string>();
       await findDuplicateGroupsStreaming(
@@ -100,6 +136,7 @@ export default function DuplicatesScreen() {
           setGroups(partial);
         },
         isStale,
+        hashes,
       );
       if (isStale()) return;
 
@@ -119,6 +156,7 @@ export default function DuplicatesScreen() {
         setScanning(false);
         setAnalyzing(false);
         setScanned(true);
+        setScanPhase("idle");
       }
     }
   }, []);
@@ -391,11 +429,15 @@ export default function DuplicatesScreen() {
               <View style={styles.scanRow}>
                 <ActivityIndicator color={Colors.primary} />
                 <Text style={styles.summaryText}>
-                  {scanning
-                    ? scanCount > 0
+                  {scanPhase === "listing" &&
+                    (scanCount > 0
                       ? `Scanning ${scanCount}${scanTotal > 0 ? ` of ${scanTotal}` : ""} photos...`
-                      : "Scanning your library..."
-                    : `Finding duplicates... ${effectiveGroups.length > 0 ? `(${effectiveGroups.length} groups so far)` : ""}`}
+                      : "Scanning your library...")}
+                  {scanPhase === "fingerprinting" &&
+                    `Fingerprinting photos... ${hashProgress.processed}/${hashProgress.total}`}
+                  {scanPhase === "matching" &&
+                    `Finding duplicates... ${effectiveGroups.length > 0 ? `(${effectiveGroups.length} groups so far)` : ""}`}
+                  {scanPhase === "idle" && "Scanning..."}
                 </Text>
               </View>
             ) : (

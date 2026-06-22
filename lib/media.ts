@@ -146,12 +146,52 @@ export interface DuplicateGroup {
   assets: MediaAssetInfo[];
   recommendedKeepId: string;
   potentialSavings: number;
-  reason: "burst" | "exact-copy";
+  reason: "burst" | "exact-copy" | "similar";
 }
 
 const BURST_WINDOW_MS = 5000;
+const DEFAULT_PHASH_THRESHOLD = 10;
 
-function findGroupsInBucket(bucket: MediaAssetInfo[]): DuplicateGroup[] {
+const LSH_BANDS = 11;
+const HASH_BITS = 64;
+
+function hexToBytesLocal(hex: string): Uint8Array {
+  const len = hex.length >> 1;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  }
+  return out;
+}
+
+function bandKey(bytes: Uint8Array, bandIndex: number): string {
+  const bitsPerBand = Math.ceil(HASH_BITS / LSH_BANDS);
+  const startBit = bandIndex * bitsPerBand;
+  const numBits = Math.min(bitsPerBand, HASH_BITS - startBit);
+  let val = 0;
+  for (let i = 0; i < numBits; i++) {
+    const bit = startBit + i;
+    const byte = bytes[bit >> 3] ?? 0;
+    const bitInByte = 7 - (bit & 7);
+    val = (val << 1) | ((byte >> bitInByte) & 1);
+  }
+  return `${bandIndex}:${val}`;
+}
+
+function pickRecommendedByQuality(assets: MediaAssetInfo[]): MediaAssetInfo {
+  return assets.reduce((best, cur) => {
+    const bestPixels = (best.width || 0) * (best.height || 0);
+    const curPixels = (cur.width || 0) * (cur.height || 0);
+    if (curPixels !== bestPixels) return curPixels > bestPixels ? cur : best;
+    return cur.fileSize > best.fileSize ? cur : best;
+  }, assets[0]);
+}
+
+/**
+ * Exact-copy + burst detection within a single dimension bucket. Marks every
+ * grouped asset in `assigned` so later perceptual matching can skip them.
+ */
+function findGroupsInBucket(bucket: MediaAssetInfo[], assigned: Set<string>): DuplicateGroup[] {
   if (bucket.length < 2) return [];
 
   const groups: DuplicateGroup[] = [];
@@ -163,25 +203,23 @@ function findGroupsInBucket(bucket: MediaAssetInfo[]): DuplicateGroup[] {
     if (arr) arr.push(a);
     else exactBySize.set(a.fileSize, [a]);
   }
-  const usedExact = new Set<string>();
   for (const arr of exactBySize.values()) {
     if (arr.length < 2) continue;
-    for (const a of arr) usedExact.add(a.id);
-    const recommendedKeepId = arr[0].id;
+    for (const a of arr) assigned.add(a.id);
+    const recommended = pickRecommendedByQuality(arr);
     const totalSize = arr.reduce((s, a) => s + a.fileSize, 0);
-    const keepSize = arr.find((a) => a.id === recommendedKeepId)?.fileSize ?? 0;
     groups.push({
       id: `exact-${arr[0].id}`,
       assets: arr,
-      recommendedKeepId,
-      potentialSavings: Math.max(0, totalSize - keepSize),
+      recommendedKeepId: recommended.id,
+      potentialSavings: Math.max(0, totalSize - recommended.fileSize),
       reason: "exact-copy",
     });
   }
 
-  const remaining =
-    usedExact.size > 0 ? bucket.filter((a) => !usedExact.has(a.id)) : bucket.slice();
-  remaining.sort((a, b) => a.creationTime - b.creationTime);
+  const remaining = bucket
+    .filter((a) => !assigned.has(a.id))
+    .sort((a, b) => a.creationTime - b.creationTime);
 
   let i = 0;
   while (i < remaining.length) {
@@ -195,9 +233,8 @@ function findGroupsInBucket(bucket: MediaAssetInfo[]): DuplicateGroup[] {
       j++;
     }
     if (cluster.length >= 2) {
-      const recommended = cluster.reduce((best, cur) =>
-        cur.fileSize > best.fileSize ? cur : best
-      );
+      for (const a of cluster) assigned.add(a.id);
+      const recommended = pickRecommendedByQuality(cluster);
       const totalSize = cluster.reduce((s, a) => s + a.fileSize, 0);
       groups.push({
         id: `burst-${cluster[0].id}`,
@@ -213,7 +250,130 @@ function findGroupsInBucket(bucket: MediaAssetInfo[]): DuplicateGroup[] {
   return groups;
 }
 
-export function findDuplicateGroups(assets: MediaAssetInfo[]): DuplicateGroup[] {
+/**
+ * Perceptual (visually-similar) grouping over precomputed dHash fingerprints.
+ * Uses LSH band bucketing + union-find so we never do a full O(n^2) Hamming
+ * comparison across the whole library. Appends new "similar" groups to `groups`
+ * and marks their members in `assigned`.
+ */
+function appendPerceptualGroups(
+  photos: MediaAssetInfo[],
+  hashes: Map<string, string>,
+  phashThreshold: number,
+  assigned: Set<string>,
+  groups: DuplicateGroup[],
+): void {
+  const hashable = photos.filter((p) => hashes.has(p.id));
+  const n = hashable.length;
+  if (n < 2) return;
+
+  const parent = new Map<string, string>();
+  for (const p of hashable) parent.set(p.id, p.id);
+  const find = (id: string): string => {
+    let cur = id;
+    while (parent.get(cur) !== cur) {
+      const par = parent.get(cur)!;
+      parent.set(cur, parent.get(par)!);
+      cur = parent.get(cur)!;
+    }
+    return cur;
+  };
+  const union = (a: string, b: string) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(ra, rb);
+  };
+
+  const bytesByIndex: Uint8Array[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    bytesByIndex[i] = hexToBytesLocal(hashes.get(hashable[i].id)!);
+  }
+
+  // LSH bucketing: split the 64-bit hash into LSH_BANDS bands. By pigeonhole,
+  // any two hashes within Hamming distance < LSH_BANDS share at least one
+  // identical band, so we only compare pairs that collide in some band.
+  const lshBuckets = new Map<string, number[]>();
+  for (let i = 0; i < n; i++) {
+    for (let b = 0; b < LSH_BANDS; b++) {
+      const key = bandKey(bytesByIndex[i], b);
+      const arr = lshBuckets.get(key);
+      if (arr) arr.push(i);
+      else lshBuckets.set(key, [i]);
+    }
+  }
+
+  const popTable = new Uint8Array(256);
+  for (let k = 0; k < 256; k++) {
+    let v = k;
+    let c = 0;
+    while (v) {
+      c += v & 1;
+      v >>>= 1;
+    }
+    popTable[k] = c;
+  }
+  const hammingBytes = (a: Uint8Array, b: Uint8Array): number => {
+    let d = 0;
+    for (let k = 0; k < a.length; k++) d += popTable[(a[k] ^ b[k]) & 0xff];
+    return d;
+  };
+
+  // Clamp the comparison threshold to the LSH recall guarantee: with LSH_BANDS
+  // bands, pigeonhole only guarantees that pairs within Hamming distance
+  // < LSH_BANDS collide in some band, so a larger requested threshold could
+  // silently miss matches.
+  const effectiveThreshold = Math.min(phashThreshold, LSH_BANDS - 1);
+  const seenPairs = new Set<number>();
+  for (const indices of lshBuckets.values()) {
+    if (indices.length < 2) continue;
+    for (let a = 0; a < indices.length; a++) {
+      for (let b = a + 1; b < indices.length; b++) {
+        const lo = indices[a] < indices[b] ? indices[a] : indices[b];
+        const hi = indices[a] < indices[b] ? indices[b] : indices[a];
+        const pairKey = lo * n + hi;
+        if (seenPairs.has(pairKey)) continue;
+        seenPairs.add(pairKey);
+        if (hammingBytes(bytesByIndex[lo], bytesByIndex[hi]) <= effectiveThreshold) {
+          union(hashable[lo].id, hashable[hi].id);
+        }
+      }
+    }
+  }
+
+  const clusters = new Map<string, MediaAssetInfo[]>();
+  for (const p of hashable) {
+    const root = find(p.id);
+    const arr = clusters.get(root);
+    if (arr) arr.push(p);
+    else clusters.set(root, [p]);
+  }
+
+  for (const [root, cluster] of clusters) {
+    if (cluster.length < 2) continue;
+    const alreadyAssignedCount = cluster.filter((a) => assigned.has(a.id)).length;
+    if (alreadyAssignedCount === cluster.length) continue;
+    const newMembers = cluster.filter((a) => !assigned.has(a.id));
+    if (newMembers.length < 2 && alreadyAssignedCount === 0) continue;
+    const finalMembers = alreadyAssignedCount > 0 ? newMembers : cluster;
+    if (finalMembers.length < 2) continue;
+    for (const a of finalMembers) assigned.add(a.id);
+    const recommended = pickRecommendedByQuality(finalMembers);
+    const totalSize = finalMembers.reduce((s, a) => s + a.fileSize, 0);
+    groups.push({
+      id: `similar-${root}`,
+      assets: finalMembers,
+      recommendedKeepId: recommended.id,
+      potentialSavings: Math.max(0, totalSize - recommended.fileSize),
+      reason: "similar",
+    });
+  }
+}
+
+export function findDuplicateGroups(
+  assets: MediaAssetInfo[],
+  hashes?: Map<string, string>,
+  phashThreshold: number = DEFAULT_PHASH_THRESHOLD,
+): DuplicateGroup[] {
   const photos = assets.filter((a) => a.mediaType === "photo" && a.width > 0 && a.height > 0);
   if (photos.length < 2) return [];
 
@@ -226,9 +386,14 @@ export function findDuplicateGroups(assets: MediaAssetInfo[]): DuplicateGroup[] 
   }
 
   const groups: DuplicateGroup[] = [];
+  const assigned = new Set<string>();
   for (const bucket of buckets.values()) {
-    const found = findGroupsInBucket(bucket);
+    const found = findGroupsInBucket(bucket, assigned);
     if (found.length) groups.push(...found);
+  }
+
+  if (hashes && hashes.size >= 2) {
+    appendPerceptualGroups(photos, hashes, phashThreshold, assigned, groups);
   }
 
   groups.sort((a, b) => b.potentialSavings - a.potentialSavings);
@@ -239,12 +404,15 @@ export function findDuplicateGroups(assets: MediaAssetInfo[]): DuplicateGroup[] 
  * Streaming duplicate detection that processes the library in dimension buckets,
  * yielding to the JS thread periodically and emitting groups as they are found.
  * Avoids the long synchronous block (and resulting OS crash) on very large
- * libraries, and lets the UI show groups progressively.
+ * libraries, and lets the UI show groups progressively. When perceptual hashes
+ * are provided, a final visually-similar pass runs after the heuristic buckets.
  */
 export async function findDuplicateGroupsStreaming(
   assets: MediaAssetInfo[],
   onProgress: (groups: DuplicateGroup[]) => void,
   shouldAbort?: () => boolean,
+  hashes?: Map<string, string>,
+  phashThreshold: number = DEFAULT_PHASH_THRESHOLD,
 ): Promise<DuplicateGroup[]> {
   const photos = assets.filter((a) => a.mediaType === "photo" && a.width > 0 && a.height > 0);
   if (photos.length < 2) {
@@ -261,13 +429,14 @@ export async function findDuplicateGroupsStreaming(
   }
 
   const groups: DuplicateGroup[] = [];
+  const assigned = new Set<string>();
   let processedBuckets = 0;
   let lastEmitCount = 0;
 
   for (const bucket of buckets.values()) {
     if (shouldAbort?.()) return groups;
 
-    const found = findGroupsInBucket(bucket);
+    const found = findGroupsInBucket(bucket, assigned);
     if (found.length) groups.push(...found);
 
     processedBuckets++;
@@ -277,6 +446,10 @@ export async function findDuplicateGroupsStreaming(
       onProgress(sorted);
       await new Promise<void>((r) => setTimeout(r, 0));
     }
+  }
+
+  if (hashes && hashes.size >= 2 && !shouldAbort?.()) {
+    appendPerceptualGroups(photos, hashes, phashThreshold, assigned, groups);
   }
 
   groups.sort((a, b) => b.potentialSavings - a.potentialSavings);

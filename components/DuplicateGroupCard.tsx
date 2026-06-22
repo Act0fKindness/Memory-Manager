@@ -23,14 +23,25 @@ export default function DuplicateGroupCard({
   onDeleteOthers,
   onDeleteAll,
 }: Props) {
-  const reasonLabel = group.reason === "burst" ? "Burst / similar shots" : "Exact copies";
+  const reasonLabel =
+    group.reason === "burst"
+      ? "Burst / similar shots"
+      : group.reason === "exact-copy"
+        ? "Exact copies"
+        : "Visually similar";
 
   return (
     <View style={styles.container} testID={`duplicate-group-${group.id}`}>
       <View style={styles.header}>
         <View style={styles.badge}>
           <Ionicons
-            name={group.reason === "burst" ? "copy-outline" : "duplicate-outline"}
+            name={
+              group.reason === "burst"
+                ? "copy-outline"
+                : group.reason === "exact-copy"
+                  ? "duplicate-outline"
+                  : "images-outline"
+            }
             size={12}
             color={Colors.primary}
           />
