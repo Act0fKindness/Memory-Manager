@@ -258,6 +258,52 @@ export default function DuplicatesScreen() {
     []
   );
 
+  const handleDeleteAllInGroup = useCallback(
+    (group: DuplicateGroup) => {
+      const idsToDelete = group.assets.map((a) => a.id);
+      if (idsToDelete.length === 0) return;
+      const sizeToFree = group.assets.reduce((s, a) => s + a.fileSize, 0);
+
+      Alert.alert(
+        "Delete all photos",
+        `Delete all ${idsToDelete.length} photo${idsToDelete.length > 1 ? "s" : ""} in this group and free up ${formatFileSize(sizeToFree)}? Nothing in this group will be kept.`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Delete all",
+            style: "destructive",
+            onPress: async () => {
+              setDeleting(true);
+              const ok = await deleteAssets(idsToDelete);
+              if (ok) {
+                const idSet = new Set(idsToDelete);
+                setGroups((prev) => prev.filter((g) => g.id !== group.id));
+                setKeepOverrides((prev) => {
+                  if (!(group.id in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[group.id];
+                  return next;
+                });
+                setSelectedToDelete((prev) => {
+                  const next = new Set(prev);
+                  for (const id of idsToDelete) next.delete(id);
+                  return next;
+                });
+                if (Platform.OS !== "web") {
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                }
+              } else {
+                Alert.alert("Error", "Some items could not be deleted.");
+              }
+              setDeleting(false);
+            },
+          },
+        ]
+      );
+    },
+    []
+  );
+
   const handleDeleteAllSelected = useCallback(() => {
     if (selectedToDelete.size === 0) return;
     const ids = Array.from(selectedToDelete);
@@ -336,6 +382,7 @@ export default function DuplicatesScreen() {
             onToggleAsset={handleToggleAsset}
             onSetKeep={handleSetKeep}
             onDeleteOthers={handleDeleteOthersInGroup}
+            onDeleteAll={handleDeleteAllInGroup}
           />
         )}
         ListHeaderComponent={

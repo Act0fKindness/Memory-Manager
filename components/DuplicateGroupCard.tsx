@@ -1,5 +1,5 @@
 import React from "react";
-import { View, StyleSheet, Text, Pressable, Platform } from "react-native";
+import { View, StyleSheet, Text, Pressable, Platform, ScrollView } from "react-native";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -12,6 +12,7 @@ interface Props {
   onToggleAsset: (assetId: string) => void;
   onSetKeep: (groupId: string, assetId: string) => void;
   onDeleteOthers: (group: DuplicateGroup) => void;
+  onDeleteAll: (group: DuplicateGroup) => void;
 }
 
 export default function DuplicateGroupCard({
@@ -20,39 +21,31 @@ export default function DuplicateGroupCard({
   onToggleAsset,
   onSetKeep,
   onDeleteOthers,
+  onDeleteAll,
 }: Props) {
   const reasonLabel = group.reason === "burst" ? "Burst / similar shots" : "Exact copies";
 
   return (
     <View style={styles.container} testID={`duplicate-group-${group.id}`}>
       <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <View style={styles.badge}>
-            <Ionicons
-              name={group.reason === "burst" ? "copy-outline" : "duplicate-outline"}
-              size={12}
-              color={Colors.primary}
-            />
-            <Text style={styles.badgeText}>{reasonLabel}</Text>
-          </View>
-          <Text style={styles.countText}>
-            {group.assets.length} photos · save {formatFileSize(group.potentialSavings)}
-          </Text>
+        <View style={styles.badge}>
+          <Ionicons
+            name={group.reason === "burst" ? "copy-outline" : "duplicate-outline"}
+            size={12}
+            color={Colors.primary}
+          />
+          <Text style={styles.badgeText}>{reasonLabel}</Text>
         </View>
-        <Pressable
-          style={styles.deleteBtn}
-          onPress={() => {
-            if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            onDeleteOthers(group);
-          }}
-          testID={`delete-others-${group.id}`}
-        >
-          <Ionicons name="trash-outline" size={14} color={Colors.white} />
-          <Text style={styles.deleteBtnText}>Keep 1</Text>
-        </Pressable>
+        <Text style={styles.countText}>
+          {group.assets.length} photos · save {formatFileSize(group.potentialSavings)}
+        </Text>
       </View>
 
-      <View style={styles.thumbsRow}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.thumbsRow}
+      >
         {group.assets.map((asset) => {
           const isKeep = asset.id === group.recommendedKeepId;
           const willDelete = selectedToDelete.has(asset.id);
@@ -67,11 +60,36 @@ export default function DuplicateGroupCard({
             />
           );
         })}
-      </View>
+      </ScrollView>
 
       <Text style={styles.hint}>
-        Tap to toggle delete · Long-press to mark as the one to keep
+        Swipe to see all · Tap to toggle delete · Long-press to choose the one to keep
       </Text>
+
+      <View style={styles.actionsRow}>
+        <Pressable
+          style={styles.keepBtn}
+          onPress={() => {
+            if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            onDeleteOthers(group);
+          }}
+          testID={`delete-others-${group.id}`}
+        >
+          <Ionicons name="star" size={14} color={Colors.white} />
+          <Text style={styles.keepBtnText}>Keep 1</Text>
+        </Pressable>
+        <Pressable
+          style={styles.deleteAllBtn}
+          onPress={() => {
+            if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            onDeleteAll(group);
+          }}
+          testID={`delete-all-${group.id}`}
+        >
+          <Ionicons name="trash" size={14} color={Colors.danger} />
+          <Text style={styles.deleteAllBtnText}>Delete all</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -145,16 +163,12 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 10,
-  },
-  headerLeft: {
-    flex: 1,
-    gap: 4,
+    gap: 8,
   },
   badge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    alignSelf: "flex-start",
     backgroundColor: "rgba(0, 201, 167, 0.15)",
     paddingHorizontal: 8,
     paddingVertical: 3,
@@ -169,25 +183,13 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
     fontSize: 12,
     color: Colors.textSecondary,
-  },
-  deleteBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: Colors.danger,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
-  },
-  deleteBtnText: {
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 12,
-    color: Colors.white,
+    flexShrink: 1,
+    textAlign: "right",
   },
   thumbsRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
     gap: 6,
+    paddingRight: 6,
   },
   thumbWrap: {
     width: 88,
@@ -262,5 +264,42 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     fontSize: 11,
     color: Colors.textMuted,
+  },
+  actionsRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 12,
+  },
+  keepBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: Colors.primary,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  keepBtnText: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 13,
+    color: Colors.white,
+  },
+  deleteAllBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: "transparent",
+    borderWidth: 1.5,
+    borderColor: Colors.danger,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  deleteAllBtnText: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 13,
+    color: Colors.danger,
   },
 });
