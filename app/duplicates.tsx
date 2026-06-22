@@ -8,7 +8,6 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
-  InteractionManager,
 } from "react-native";
 import * as MediaLibrary from "expo-media-library";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -35,6 +34,8 @@ export default function DuplicatesScreen() {
   const [assets, setAssets] = useState<MediaAssetInfo[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState(false);
+  const [scanCount, setScanCount] = useState(0);
+  const [scanTotal, setScanTotal] = useState(0);
   const [groups, setGroups] = useState<DuplicateGroup[]>([]);
   const [keepOverrides, setKeepOverrides] = useState<Record<string, string>>({});
   const [selectedToDelete, setSelectedToDelete] = useState<Set<string>>(new Set());
@@ -43,13 +44,15 @@ export default function DuplicatesScreen() {
   const scanLibrary = useCallback(async () => {
     setScanning(true);
     setScanned(false);
+    setScanCount(0);
+    setScanTotal(0);
     try {
       let cursor: string | undefined;
       let hasMore = true;
       const all: MediaAssetInfo[] = [];
 
       while (hasMore) {
-        const page = await fetchMediaPage("photo", cursor, 200);
+        const page = await fetchMediaPage("photo", cursor, 500);
         for (const a of page.assets) {
           all.push({
             id: a.id,
@@ -66,8 +69,10 @@ export default function DuplicatesScreen() {
         }
         cursor = page.endCursor;
         hasMore = page.hasNextPage;
+        if (page.totalCount > 0) setScanTotal(page.totalCount);
+        setScanCount(all.length);
         if (hasMore) {
-          await new Promise<void>((r) => InteractionManager.runAfterInteractions(() => r()));
+          await new Promise<void>((r) => setTimeout(r, 0));
         }
       }
 
@@ -311,7 +316,9 @@ export default function DuplicatesScreen() {
               <View style={styles.scanRow}>
                 <ActivityIndicator color={Colors.primary} />
                 <Text style={styles.summaryText}>
-                  Scanning your library... {assets.length > 0 ? `(${assets.length} photos)` : ""}
+                  {scanCount > 0
+                    ? `Scanning ${scanCount}${scanTotal > 0 ? ` of ${scanTotal}` : ""} photos...`
+                    : "Scanning your library..."}
                 </Text>
               </View>
             ) : (
