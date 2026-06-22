@@ -151,6 +151,68 @@ export interface DuplicateGroup {
 
 const BURST_WINDOW_MS = 5000;
 
+function findGroupsInBucket(bucket: MediaAssetInfo[]): DuplicateGroup[] {
+  if (bucket.length < 2) return [];
+
+  const groups: DuplicateGroup[] = [];
+
+  const exactBySize = new Map<number, MediaAssetInfo[]>();
+  for (const a of bucket) {
+    if (a.fileSize <= 0) continue;
+    const arr = exactBySize.get(a.fileSize);
+    if (arr) arr.push(a);
+    else exactBySize.set(a.fileSize, [a]);
+  }
+  const usedExact = new Set<string>();
+  for (const arr of exactBySize.values()) {
+    if (arr.length < 2) continue;
+    for (const a of arr) usedExact.add(a.id);
+    const recommendedKeepId = arr[0].id;
+    const totalSize = arr.reduce((s, a) => s + a.fileSize, 0);
+    const keepSize = arr.find((a) => a.id === recommendedKeepId)?.fileSize ?? 0;
+    groups.push({
+      id: `exact-${arr[0].id}`,
+      assets: arr,
+      recommendedKeepId,
+      potentialSavings: Math.max(0, totalSize - keepSize),
+      reason: "exact-copy",
+    });
+  }
+
+  const remaining =
+    usedExact.size > 0 ? bucket.filter((a) => !usedExact.has(a.id)) : bucket.slice();
+  remaining.sort((a, b) => a.creationTime - b.creationTime);
+
+  let i = 0;
+  while (i < remaining.length) {
+    const cluster: MediaAssetInfo[] = [remaining[i]];
+    let j = i + 1;
+    while (
+      j < remaining.length &&
+      remaining[j].creationTime - cluster[cluster.length - 1].creationTime <= BURST_WINDOW_MS
+    ) {
+      cluster.push(remaining[j]);
+      j++;
+    }
+    if (cluster.length >= 2) {
+      const recommended = cluster.reduce((best, cur) =>
+        cur.fileSize > best.fileSize ? cur : best
+      );
+      const totalSize = cluster.reduce((s, a) => s + a.fileSize, 0);
+      groups.push({
+        id: `burst-${cluster[0].id}`,
+        assets: cluster,
+        recommendedKeepId: recommended.id,
+        potentialSavings: Math.max(0, totalSize - recommended.fileSize),
+        reason: "burst",
+      });
+    }
+    i = j;
+  }
+
+  return groups;
+}
+
 export function findDuplicateGroups(assets: MediaAssetInfo[]): DuplicateGroup[] {
   const photos = assets.filter((a) => a.mediaType === "photo" && a.width > 0 && a.height > 0);
   if (photos.length < 2) return [];
@@ -164,66 +226,61 @@ export function findDuplicateGroups(assets: MediaAssetInfo[]): DuplicateGroup[] 
   }
 
   const groups: DuplicateGroup[] = [];
+  for (const bucket of buckets.values()) {
+    const found = findGroupsInBucket(bucket);
+    if (found.length) groups.push(...found);
+  }
+
+  groups.sort((a, b) => b.potentialSavings - a.potentialSavings);
+  return groups;
+}
+
+/**
+ * Streaming duplicate detection that processes the library in dimension buckets,
+ * yielding to the JS thread periodically and emitting groups as they are found.
+ * Avoids the long synchronous block (and resulting OS crash) on very large
+ * libraries, and lets the UI show groups progressively.
+ */
+export async function findDuplicateGroupsStreaming(
+  assets: MediaAssetInfo[],
+  onProgress: (groups: DuplicateGroup[]) => void,
+  shouldAbort?: () => boolean,
+): Promise<DuplicateGroup[]> {
+  const photos = assets.filter((a) => a.mediaType === "photo" && a.width > 0 && a.height > 0);
+  if (photos.length < 2) {
+    onProgress([]);
+    return [];
+  }
+
+  const buckets = new Map<string, MediaAssetInfo[]>();
+  for (const p of photos) {
+    const key = `${p.width}x${p.height}`;
+    const arr = buckets.get(key);
+    if (arr) arr.push(p);
+    else buckets.set(key, [p]);
+  }
+
+  const groups: DuplicateGroup[] = [];
+  let processedBuckets = 0;
+  let lastEmitCount = 0;
 
   for (const bucket of buckets.values()) {
-    if (bucket.length < 2) continue;
+    if (shouldAbort?.()) return groups;
 
-    const exactBySize = new Map<number, MediaAssetInfo[]>();
-    for (const a of bucket) {
-      if (a.fileSize <= 0) continue;
-      const arr = exactBySize.get(a.fileSize);
-      if (arr) arr.push(a);
-      else exactBySize.set(a.fileSize, [a]);
-    }
-    const usedExact = new Set<string>();
-    for (const arr of exactBySize.values()) {
-      if (arr.length < 2) continue;
-      for (const a of arr) usedExact.add(a.id);
-      const recommendedKeepId = arr[0].id;
-      const totalSize = arr.reduce((s, a) => s + a.fileSize, 0);
-      const keepSize = arr.find((a) => a.id === recommendedKeepId)?.fileSize ?? 0;
-      groups.push({
-        id: `exact-${arr[0].id}`,
-        assets: arr,
-        recommendedKeepId,
-        potentialSavings: Math.max(0, totalSize - keepSize),
-        reason: "exact-copy",
-      });
-    }
+    const found = findGroupsInBucket(bucket);
+    if (found.length) groups.push(...found);
 
-    const remaining = bucket
-      .filter((a) => !usedExact.has(a.id))
-      .sort((a, b) => a.creationTime - b.creationTime);
-
-    let i = 0;
-    while (i < remaining.length) {
-      const cluster: MediaAssetInfo[] = [remaining[i]];
-      let j = i + 1;
-      while (
-        j < remaining.length &&
-        remaining[j].creationTime - cluster[cluster.length - 1].creationTime <= BURST_WINDOW_MS
-      ) {
-        cluster.push(remaining[j]);
-        j++;
-      }
-      if (cluster.length >= 2) {
-        const recommended = cluster.reduce((best, cur) =>
-          cur.fileSize > best.fileSize ? cur : best
-        );
-        const totalSize = cluster.reduce((s, a) => s + a.fileSize, 0);
-        groups.push({
-          id: `burst-${cluster[0].id}`,
-          assets: cluster,
-          recommendedKeepId: recommended.id,
-          potentialSavings: Math.max(0, totalSize - recommended.fileSize),
-          reason: "burst",
-        });
-      }
-      i = j;
+    processedBuckets++;
+    if (processedBuckets % 20 === 0 && groups.length !== lastEmitCount) {
+      lastEmitCount = groups.length;
+      const sorted = [...groups].sort((a, b) => b.potentialSavings - a.potentialSavings);
+      onProgress(sorted);
+      await new Promise<void>((r) => setTimeout(r, 0));
     }
   }
 
   groups.sort((a, b) => b.potentialSavings - a.potentialSavings);
+  onProgress(groups);
   return groups;
 }
 

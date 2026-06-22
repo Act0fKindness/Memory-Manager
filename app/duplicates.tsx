@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useCallback } from "react";
+import React, { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import {
   View,
   StyleSheet,
@@ -20,7 +20,7 @@ import {
   DuplicateGroup,
   fetchMediaPage,
   estimateFileSize,
-  findDuplicateGroups,
+  findDuplicateGroupsStreaming,
   deleteAssets,
   formatFileSize,
 } from "@/lib/media";
@@ -31,28 +31,40 @@ export default function DuplicatesScreen() {
   const router = useRouter();
   const [permission] = MediaLibrary.usePermissions();
 
-  const [assets, setAssets] = useState<MediaAssetInfo[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState(false);
   const [scanCount, setScanCount] = useState(0);
   const [scanTotal, setScanTotal] = useState(0);
+  const [analyzing, setAnalyzing] = useState(false);
   const [groups, setGroups] = useState<DuplicateGroup[]>([]);
   const [keepOverrides, setKeepOverrides] = useState<Record<string, string>>({});
   const [selectedToDelete, setSelectedToDelete] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
 
+  const scanRunId = useRef(0);
+
   const scanLibrary = useCallback(async () => {
+    const runId = ++scanRunId.current;
+    const isStale = () => scanRunId.current !== runId;
+
     setScanning(true);
     setScanned(false);
     setScanCount(0);
     setScanTotal(0);
+    setAnalyzing(false);
+    setGroups([]);
+    setKeepOverrides({});
+    setSelectedToDelete(new Set());
+
     try {
       let cursor: string | undefined;
       let hasMore = true;
+      let total = 0;
       const all: MediaAssetInfo[] = [];
 
       while (hasMore) {
         const page = await fetchMediaPage("photo", cursor, 500);
+        if (isStale()) return;
         for (const a of page.assets) {
           all.push({
             id: a.id,
@@ -69,30 +81,45 @@ export default function DuplicatesScreen() {
         }
         cursor = page.endCursor;
         hasMore = page.hasNextPage;
-        if (page.totalCount > 0) setScanTotal(page.totalCount);
+        if (page.totalCount > 0) total = page.totalCount;
+        setScanTotal(total);
         setScanCount(all.length);
         if (hasMore) {
           await new Promise<void>((r) => setTimeout(r, 0));
         }
       }
 
-      setAssets(all);
-      const found = findDuplicateGroups(all);
-      setGroups(found);
-      setKeepOverrides({});
+      setScanning(false);
+      setAnalyzing(true);
 
-      const initialSelection = new Set<string>();
-      for (const g of found) {
-        for (const a of g.assets) {
-          if (a.id !== g.recommendedKeepId) initialSelection.add(a.id);
+      const selection = new Set<string>();
+      await findDuplicateGroupsStreaming(
+        all,
+        (partial) => {
+          if (isStale()) return;
+          setGroups(partial);
+        },
+        isStale,
+      );
+      if (isStale()) return;
+
+      setGroups((finalGroups) => {
+        for (const g of finalGroups) {
+          for (const a of g.assets) {
+            if (a.id !== g.recommendedKeepId) selection.add(a.id);
+          }
         }
-      }
-      setSelectedToDelete(initialSelection);
+        return finalGroups;
+      });
+      setSelectedToDelete(selection);
     } catch (err) {
       console.error("Duplicate scan failed:", err);
     } finally {
-      setScanning(false);
-      setScanned(true);
+      if (!isStale()) {
+        setScanning(false);
+        setAnalyzing(false);
+        setScanned(true);
+      }
     }
   }, []);
 
@@ -100,6 +127,9 @@ export default function DuplicatesScreen() {
     if (permission?.granted) {
       scanLibrary();
     }
+    return () => {
+      scanRunId.current++;
+    };
   }, [permission?.granted, scanLibrary]);
 
   const effectiveGroups = useMemo(
@@ -201,7 +231,6 @@ export default function DuplicatesScreen() {
               const ok = await deleteAssets(idsToDelete);
               if (ok) {
                 const idSet = new Set(idsToDelete);
-                setAssets((prev) => prev.filter((a) => !idSet.has(a.id)));
                 setGroups((prev) => prev.filter((g) => g.id !== group.id));
                 setKeepOverrides((prev) => {
                   if (!(group.id in prev)) return prev;
@@ -264,7 +293,6 @@ export default function DuplicatesScreen() {
                 if (survivingGroupIds.has(gid) && !idSet.has(aid)) nextOverrides[gid] = aid;
               }
 
-              setAssets((prev) => prev.filter((a) => !idSet.has(a.id)));
               setGroups(nextGroups);
               setKeepOverrides(nextOverrides);
               setSelectedToDelete(new Set());
@@ -312,13 +340,15 @@ export default function DuplicatesScreen() {
         )}
         ListHeaderComponent={
           <View style={styles.summary}>
-            {scanning ? (
+            {scanning || analyzing ? (
               <View style={styles.scanRow}>
                 <ActivityIndicator color={Colors.primary} />
                 <Text style={styles.summaryText}>
-                  {scanCount > 0
-                    ? `Scanning ${scanCount}${scanTotal > 0 ? ` of ${scanTotal}` : ""} photos...`
-                    : "Scanning your library..."}
+                  {scanning
+                    ? scanCount > 0
+                      ? `Scanning ${scanCount}${scanTotal > 0 ? ` of ${scanTotal}` : ""} photos...`
+                      : "Scanning your library..."
+                    : `Finding duplicates... ${effectiveGroups.length > 0 ? `(${effectiveGroups.length} groups so far)` : ""}`}
                 </Text>
               </View>
             ) : (
@@ -342,7 +372,7 @@ export default function DuplicatesScreen() {
           </View>
         }
         ListEmptyComponent={
-          !scanning && scanned ? (
+          !scanning && !analyzing && scanned ? (
             <View style={styles.center}>
               <Ionicons name="checkmark-circle" size={56} color={Colors.success} />
               <Text style={styles.emptyTitle}>You're all clean</Text>
@@ -356,6 +386,10 @@ export default function DuplicatesScreen() {
           paddingBottom: selectedToDelete.size > 0 ? 120 + insets.bottom : 24 + insets.bottom,
         }}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={6}
+        maxToRenderPerBatch={6}
+        windowSize={7}
+        removeClippedSubviews
       />
 
       {selectedToDelete.size > 0 && (
