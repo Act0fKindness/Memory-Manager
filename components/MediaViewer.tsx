@@ -36,6 +36,7 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
   const { width, height } = useWindowDimensions();
   const [currentIndex, setCurrentIndex] = React.useState(initialIndex);
   const [showCompressSheet, setShowCompressSheet] = React.useState(false);
+  const [bottomBarHeight, setBottomBarHeight] = React.useState(0);
   const flatListRef = useRef<FlatList>(null);
 
   const currentAsset = assets[currentIndex] || assets[0];
@@ -79,8 +80,15 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50 }).current;
 
   const renderItem = useCallback(({ item, index }: { item: MediaAssetInfo; index: number }) => (
-    <MediaPage item={item} index={index} width={width} height={height} />
-  ), [width, height]);
+    <MediaPage
+      item={item}
+      index={index}
+      width={width}
+      height={height}
+      topInset={insets.top}
+      bottomBarHeight={bottomBarHeight}
+    />
+  ), [width, height, insets.top, bottomBarHeight]);
 
   return (
     <View style={styles.container}>
@@ -109,7 +117,10 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
         />
       </ActiveIndexContext.Provider>
 
-      <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+      <View
+        style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 16) }]}
+        onLayout={(e) => setBottomBarHeight(e.nativeEvent.layout.height)}
+      >
         <View style={styles.infoSection}>
           <Text style={styles.filename} numberOfLines={1}>{currentAsset.filename}</Text>
           <View style={styles.infoRow}>
@@ -184,23 +195,27 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
   );
 }
 
-const MediaPage = React.memo(function MediaPage({ item, index, width, height }: { item: MediaAssetInfo; index: number; width: number; height: number }) {
+const MediaPage = React.memo(function MediaPage({ item, index, width, height, topInset, bottomBarHeight }: { item: MediaAssetInfo; index: number; width: number; height: number; topInset: number; bottomBarHeight: number }) {
   const activeIndex = React.useContext(ActiveIndexContext);
   const isActive = activeIndex === index;
+  const isVideo = item.mediaType === "video";
+  const videoHeight = Math.max(height - bottomBarHeight - topInset, 1);
 
   return (
     <View style={{ width, height }}>
-      <View style={styles.mediaContainer}>
-        {item.mediaType === "video" ? (
-          <VideoPlayer asset={item} width={width} height={height} isActive={isActive} />
-        ) : (
+      {isVideo ? (
+        <View style={[styles.mediaContainer, { paddingTop: topInset, paddingBottom: bottomBarHeight }]}>
+          <VideoPlayer asset={item} width={width} height={videoHeight} isActive={isActive} />
+        </View>
+      ) : (
+        <View style={styles.mediaContainer}>
           <Image
             source={{ uri: item.uri }}
             style={styles.fullImage}
             contentFit="contain"
           />
-        )}
-      </View>
+        </View>
+      )}
     </View>
   );
 });
@@ -258,7 +273,7 @@ function ActiveVideoPlayer({ uri, width, height }: { uri: string; width: number;
   return (
     <VideoView
       player={player}
-      style={{ width, height: height * 0.7 }}
+      style={{ width, height }}
       contentFit="contain"
       nativeControls={true}
     />

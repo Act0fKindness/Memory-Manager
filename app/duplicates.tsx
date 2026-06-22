@@ -268,7 +268,6 @@ export default function DuplicatesScreen() {
               setDeleting(true);
               const ok = await deleteAssets(idsToDelete);
               if (ok) {
-                const idSet = new Set(idsToDelete);
                 setGroups((prev) => prev.filter((g) => g.id !== group.id));
                 setKeepOverrides((prev) => {
                   if (!(group.id in prev)) return prev;
@@ -278,7 +277,7 @@ export default function DuplicatesScreen() {
                 });
                 setSelectedToDelete((prev) => {
                   const next = new Set(prev);
-                  for (const id of idsToDelete) next.delete(id);
+                  for (const a of group.assets) next.delete(a.id);
                   return next;
                 });
                 if (Platform.OS !== "web") {
