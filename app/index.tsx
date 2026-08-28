@@ -16,7 +16,6 @@ import * as MediaLibrary from "expo-media-library";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useRouter } from "expo-router";
 import Colors from "@/constants/colors";
 import {
   MediaFilter,
@@ -107,7 +106,6 @@ export default function GalleryScreen() {
 function NativeGalleryScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const router = useRouter();
   const topInset = insets.top;
 
   const [permission, requestPermission] = MediaLibrary.usePermissions();
@@ -670,10 +668,6 @@ function NativeGalleryScreen() {
           onToggle={() => setControlsExpanded((current) => !current)}
           onFilterChange={handleFilterChange}
           onSortChange={handleSortChange}
-          onOpenDuplicates={() => {
-            if (Platform.OS !== "web") Haptics.selectionAsync();
-            router.push("/duplicates");
-          }}
         />
       )}
 

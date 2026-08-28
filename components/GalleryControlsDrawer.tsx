@@ -1,5 +1,5 @@
 import React from "react";
-import { View, StyleSheet, Text, Pressable, Platform } from "react-native";
+import { View, StyleSheet, Text, Pressable, Platform, Animated, PanResponder } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
@@ -19,7 +19,6 @@ interface GalleryControlsDrawerProps {
   onToggle: () => void;
   onFilterChange: (filter: MediaFilter) => void;
   onSortChange: (sort: SortOption) => void;
-  onOpenDuplicates: () => void;
 }
 
 export const COLLAPSED_DRAWER_HEIGHT = 72;
@@ -37,19 +36,85 @@ export default function GalleryControlsDrawer({
   onToggle,
   onFilterChange,
   onSortChange,
-  onOpenDuplicates,
 }: GalleryControlsDrawerProps) {
   const filterLabel = activeFilter === "all" ? "All media" : activeFilter === "photo" ? "Photos" : "Videos";
   const sortLabel = activeSort.charAt(0).toUpperCase() + activeSort.slice(1);
+  const collapsedOffset = EXPANDED_DRAWER_HEIGHT - COLLAPSED_DRAWER_HEIGHT;
+  const translateY = React.useRef(new Animated.Value(expanded ? 0 : collapsedOffset)).current;
+  const dragStart = React.useRef(expanded ? 0 : collapsedOffset);
+  const dragOffset = React.useRef(expanded ? 0 : collapsedOffset);
+  const didDrag = React.useRef(false);
+
+  React.useEffect(() => {
+    const target = expanded ? 0 : collapsedOffset;
+    dragStart.current = target;
+    dragOffset.current = target;
+    Animated.spring(translateY, {
+      toValue: target,
+      useNativeDriver: true,
+      tension: 70,
+      friction: 12,
+    }).start();
+  }, [collapsedOffset, expanded, translateY]);
+
+  const panResponder = React.useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 6,
+        onPanResponderGrant: () => {
+          didDrag.current = false;
+          dragStart.current = expanded ? 0 : collapsedOffset;
+          translateY.stopAnimation();
+        },
+        onPanResponderMove: (_, gesture) => {
+          if (Math.abs(gesture.dy) > 8) didDrag.current = true;
+          const next = Math.max(0, Math.min(collapsedOffset, dragStart.current + gesture.dy));
+          dragOffset.current = next;
+          translateY.setValue(next);
+        },
+        onPanResponderRelease: (_, gesture) => {
+          const movedEnough = Math.abs(gesture.dy) > 50;
+          const shouldExpand = movedEnough ? gesture.dy < 0 : dragOffset.current < collapsedOffset / 2;
+          const target = shouldExpand ? 0 : collapsedOffset;
+          Animated.spring(translateY, {
+            toValue: target,
+            useNativeDriver: true,
+            tension: 70,
+            friction: 12,
+          }).start();
+          if (shouldExpand !== expanded) onToggle();
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(translateY, {
+            toValue: expanded ? 0 : collapsedOffset,
+            useNativeDriver: true,
+            tension: 70,
+            friction: 12,
+          }).start();
+        },
+      }),
+    [collapsedOffset, expanded, onToggle, translateY]
+  );
 
   return (
-    <View style={[styles.shell, { paddingBottom: Math.max(bottomInset, 12) }]}>
+    <Animated.View
+      style={[
+        styles.shell,
+        { paddingBottom: Math.max(bottomInset, 12), transform: [{ translateY }] },
+      ]}
+    >
       <Pressable
         onPress={() => {
+          if (didDrag.current) {
+            didDrag.current = false;
+            return;
+          }
           if (Platform.OS !== "web") Haptics.selectionAsync();
           onToggle();
         }}
         style={styles.drawerHeader}
+        {...panResponder.panHandlers}
         testID="gallery-controls-toggle"
         accessibilityRole="button"
         accessibilityLabel={expanded ? "Collapse gallery controls" : "Expand gallery controls"}
@@ -60,9 +125,9 @@ export default function GalleryControlsDrawer({
             <Ionicons name="options-outline" size={18} color={Colors.primary} />
           </View>
           <View style={styles.headerCopy}>
-            <Text style={styles.headerTitle}>{expanded ? "Library controls" : filterLabel}</Text>
+            <Text style={styles.headerTitle}>Viewing {filterLabel}</Text>
             <Text style={styles.headerDetail}>
-              {expanded ? "Filter, sort, and find duplicates" : `Sorted by ${sortLabel}`}
+              Sorted by {sortLabel}
             </Text>
           </View>
           <View style={styles.chevron}>
@@ -71,8 +136,11 @@ export default function GalleryControlsDrawer({
         </View>
       </Pressable>
 
-      {expanded && (
-        <View style={styles.content}>
+      <View style={styles.content}>
+        <View style={styles.expandedViewing}>
+          <Text style={styles.expandedViewingLabel}>VIEWING</Text>
+          <Text style={styles.expandedViewingValue}>{filterLabel}</Text>
+        </View>
           <StorageSummary
             totalItems={totalItems}
             totalSize={totalSize}
@@ -81,24 +149,9 @@ export default function GalleryControlsDrawer({
             activeFilter={activeFilter}
             onFilterChange={onFilterChange}
           />
-          <Pressable
-            style={styles.duplicatesEntry}
-            onPress={onOpenDuplicates}
-            testID="open-duplicates"
-          >
-            <View style={styles.duplicatesIcon}>
-              <Ionicons name="copy" size={17} color={Colors.warning} />
-            </View>
-            <View style={styles.duplicatesCopy}>
-              <Text style={styles.duplicatesTitle}>Find duplicate photos</Text>
-              <Text style={styles.duplicatesSubtitle}>Review bursts and copies together</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
-          </Pressable>
           <SortBar activeSort={activeSort} onSortChange={onSortChange} />
-        </View>
-      )}
-    </View>
+      </View>
+    </Animated.View>
   );
 }
 
@@ -172,35 +225,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     gap: 8,
   },
-  duplicatesEntry: {
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+  expandedViewing: {
     flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: Colors.surfaceLight,
-    borderRadius: 13,
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    paddingHorizontal: 4,
+    paddingTop: 2,
   },
-  duplicatesIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 9,
-    backgroundColor: "rgba(255, 165, 2, 0.15)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  duplicatesCopy: {
-    flex: 1,
-    marginLeft: 10,
-  },
-  duplicatesTitle: {
+  expandedViewingLabel: {
     fontFamily: "Inter_600SemiBold",
-    fontSize: 13,
-    color: Colors.text,
-  },
-  duplicatesSubtitle: {
-    fontFamily: "Inter_400Regular",
-    fontSize: 11,
+    fontSize: 10,
+    letterSpacing: 1,
     color: Colors.textSecondary,
-    marginTop: 1,
+  },
+  expandedViewingValue: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 18,
+    color: Colors.primary,
   },
 });
