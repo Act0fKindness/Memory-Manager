@@ -275,6 +275,21 @@ function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo
     return () => { mounted = false; };
   }, [asset.id]);
 
+  if (!isActive) {
+    return (
+      <View style={styles.videoLoading}>
+        <Image
+          source={{ uri: asset.uri }}
+          style={{ width: width * 0.5, height: width * 0.5, borderRadius: 8 }}
+          contentFit="cover"
+        />
+        <View style={styles.playOverlayCenter}>
+          <Ionicons name="play-circle" size={64} color="rgba(255,255,255,0.7)" />
+        </View>
+      </View>
+    );
+  }
+
   if (!videoUri) {
     return (
       <View style={styles.videoLoading}>
