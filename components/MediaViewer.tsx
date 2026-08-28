@@ -105,7 +105,6 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
     return () => {
       cancelled = true;
       shouldPlayVideoRef.current = false;
-      videoPlayer.pause();
     };
   }, [currentAsset?.id, currentAsset?.mediaType, currentAsset?.uri, videoPlayer]);
 
