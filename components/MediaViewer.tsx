@@ -270,6 +270,8 @@ function VideoPlayer({
   const [videoUri, setVideoUri] = React.useState<string | null>(null);
 
   React.useEffect(() => {
+    if (!isActive) return;
+
     let mounted = true;
     (async () => {
       try {
@@ -286,9 +288,24 @@ function VideoPlayer({
     return () => {
       mounted = false;
     };
-  }, [asset.id, asset.uri]);
+  }, [asset.id, asset.uri, isActive]);
 
   if (!videoUri) {
+    if (!isActive) {
+      return (
+        <View style={styles.videoLoading}>
+          <Image
+            source={{ uri: asset.uri }}
+            style={{ width: width * 0.5, height: width * 0.5, borderRadius: 8 }}
+            contentFit="cover"
+          />
+          <View style={styles.playOverlayCenter}>
+            <Ionicons name="play-circle" size={64} color="rgba(255,255,255,0.7)" />
+          </View>
+        </View>
+      );
+    }
+
     return (
       <View style={styles.videoLoading}>
         <ActivityIndicator size="large" color={Colors.primary} />
