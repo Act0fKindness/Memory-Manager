@@ -20,15 +20,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/feedback", async (_req, res, next) => {
-    try {
-      const submissions = await storage.listFeedback();
-      return res.json({ feedback: submissions });
-    } catch (error) {
-      return next(error);
-    }
-  });
-
   const httpServer = createServer(app);
 
   return httpServer;

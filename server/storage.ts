@@ -5,7 +5,6 @@ import {
   type User,
   type InsertUser,
 } from "@shared/schema";
-import { desc } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { randomUUID } from "crypto";
@@ -18,7 +17,6 @@ export interface IStorage {
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
   createFeedback(feedback: InsertFeedback): Promise<FeedbackSubmission>;
-  listFeedback(): Promise<FeedbackSubmission[]>;
 }
 
 export class MemStorage implements IStorage {
@@ -58,11 +56,6 @@ export class MemStorage implements IStorage {
     return submission;
   }
 
-  async listFeedback(): Promise<FeedbackSubmission[]> {
-    return Array.from(this.feedback.values()).sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
-    );
-  }
 }
 
 class DatabaseStorage extends MemStorage {
@@ -82,12 +75,6 @@ class DatabaseStorage extends MemStorage {
     return submission;
   }
 
-  override async listFeedback(): Promise<FeedbackSubmission[]> {
-    return this.db
-      .select()
-      .from(feedbackSubmissions)
-      .orderBy(desc(feedbackSubmissions.createdAt));
-  }
 }
 
 export const storage: IStorage = process.env.DATABASE_URL

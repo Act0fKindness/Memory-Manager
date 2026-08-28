@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -22,20 +21,12 @@ interface FeedbackModalProps {
   onClose: () => void;
 }
 
-interface FeedbackEntry {
-  id: string;
-  category: FeedbackCategory;
-  message: string;
-  createdAt: string;
-}
-
 export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) {
   const [category, setCategory] = useState<FeedbackCategory>("feedback");
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState("");
-  const [showInbox, setShowInbox] = useState(false);
 
   const resetForm = () => {
     setCategory("feedback");
@@ -46,7 +37,6 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
   };
 
   const handleClose = () => {
-    setShowInbox(false);
     resetForm();
     onClose();
   };
@@ -84,9 +74,7 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
       >
         <Pressable style={styles.backdrop} onPress={handleClose} />
         <View style={styles.modalCard}>
-          {showInbox ? (
-            <FeedbackInbox onBack={() => setShowInbox(false)} />
-          ) : submitted ? (
+          {submitted ? (
             <View style={styles.successState}>
               <View style={styles.successIcon}>
                 <Ionicons name="checkmark" size={28} color={Colors.white} />
@@ -166,11 +154,6 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
                   </>
                 )}
               </Pressable>
-
-              <Pressable style={styles.inboxLink} onPress={() => setShowInbox(true)}>
-                <Ionicons name="list-outline" size={15} color={Colors.primaryDark} />
-                <Text style={styles.inboxLinkText}>Review responses</Text>
-              </Pressable>
             </>
           )}
         </View>
@@ -203,105 +186,6 @@ function CategoryButton({
   );
 }
 
-function FeedbackInbox({ onBack }: { onBack: () => void }) {
-  const [entries, setEntries] = useState<FeedbackEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError(false);
-    apiRequest("GET", "/api/feedback")
-      .then((response) => response.json())
-      .then((data: { feedback?: FeedbackEntry[] }) => {
-        if (active) setEntries(data.feedback ?? []);
-      })
-      .catch(() => {
-        if (active) setError(true);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  return (
-    <>
-      <View style={styles.header}>
-        <View style={styles.inboxTitleRow}>
-          <Pressable onPress={onBack} style={styles.backButton} hitSlop={8}>
-            <Ionicons name="arrow-back" size={20} color={Colors.background} />
-          </Pressable>
-          <View>
-            <Text style={styles.title}>Feedback responses</Text>
-            <Text style={styles.subtitle}>Newest responses first</Text>
-          </View>
-        </View>
-      </View>
-
-      {loading ? (
-        <View style={styles.inboxState}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.bodyText}>Loading responses...</Text>
-        </View>
-      ) : error ? (
-        <View style={styles.inboxState}>
-          <Ionicons name="cloud-offline-outline" size={30} color={Colors.accent} />
-          <Text style={styles.bodyText}>Could not load responses.</Text>
-          <Text style={styles.inboxHint}>Please try again later.</Text>
-        </View>
-      ) : entries.length === 0 ? (
-        <View style={styles.inboxState}>
-          <Ionicons name="chatbubbles-outline" size={30} color={Colors.primary} />
-          <Text style={styles.bodyText}>No responses yet.</Text>
-          <Text style={styles.inboxHint}>Submitted feedback will appear here.</Text>
-        </View>
-      ) : (
-        <ScrollView
-          style={styles.inboxList}
-          contentContainerStyle={styles.inboxListContent}
-          showsVerticalScrollIndicator={false}
-        >
-          {entries.map((entry) => (
-            <View key={entry.id} style={styles.responseCard}>
-              <View style={styles.responseHeader}>
-                <View style={styles.responseType}>
-                  <Ionicons
-                    name={entry.category === "issue" ? "warning-outline" : "chatbubble-ellipses-outline"}
-                    size={15}
-                    color={entry.category === "issue" ? Colors.accent : Colors.primaryDark}
-                  />
-                  <Text style={styles.responseTypeText}>
-                    {entry.category === "issue" ? "Report an issue" : "Send feedback"}
-                  </Text>
-                </View>
-                <Text style={styles.responseDate}>{formatResponseDate(entry.createdAt)}</Text>
-              </View>
-              <Text style={styles.responseMessage}>{entry.message}</Text>
-            </View>
-          ))}
-        </ScrollView>
-      )}
-    </>
-  );
-}
-
-function formatResponseDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Unknown date";
-  return date.toLocaleString(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
@@ -330,17 +214,6 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     justifyContent: "space-between",
     marginBottom: 20,
-  },
-  inboxTitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  backButton: {
-    width: 28,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
   },
   closeButton: {
     width: 30,
@@ -451,19 +324,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: Colors.white,
   },
-  inboxLink: {
-    alignSelf: "center",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingTop: 16,
-    paddingBottom: 2,
-  },
-  inboxLinkText: {
-    fontFamily: "Inter_500Medium",
-    fontSize: 12,
-    color: Colors.primaryDark,
-  },
   successState: {
     alignItems: "center",
     paddingVertical: 24,
@@ -484,61 +344,5 @@ const styles = StyleSheet.create({
     color: "#52637F",
     textAlign: "center",
     marginTop: 5,
-  },
-  inboxState: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 180,
-    paddingVertical: 20,
-  },
-  inboxHint: {
-    fontFamily: "Inter_400Regular",
-    fontSize: 12,
-    color: "#8B9DC3",
-    textAlign: "center",
-    marginTop: 4,
-  },
-  inboxList: {
-    maxHeight: 440,
-  },
-  inboxListContent: {
-    gap: 10,
-    paddingBottom: 4,
-  },
-  responseCard: {
-    borderWidth: 1,
-    borderColor: "#DCE4EE",
-    borderRadius: 14,
-    padding: 13,
-    backgroundColor: "#F7F9FC",
-  },
-  responseHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 9,
-  },
-  responseType: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    flex: 1,
-  },
-  responseTypeText: {
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 12,
-    color: Colors.background,
-  },
-  responseDate: {
-    fontFamily: "Inter_400Regular",
-    fontSize: 10,
-    color: "#8B9DC3",
-  },
-  responseMessage: {
-    fontFamily: "Inter_400Regular",
-    fontSize: 14,
-    lineHeight: 20,
-    color: "#35445F",
   },
 });

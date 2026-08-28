@@ -30,7 +30,6 @@ var insertFeedbackSchema = z.object({
 });
 
 // server/storage.ts
-import { desc } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { randomUUID } from "crypto";
@@ -65,11 +64,6 @@ var MemStorage = class {
     this.feedback.set(submission.id, submission);
     return submission;
   }
-  async listFeedback() {
-    return Array.from(this.feedback.values()).sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
-    );
-  }
 };
 var DatabaseStorage = class extends MemStorage {
   db;
@@ -81,9 +75,6 @@ var DatabaseStorage = class extends MemStorage {
   async createFeedback(insertFeedback) {
     const [submission] = await this.db.insert(feedbackSubmissions).values(insertFeedback).returning();
     return submission;
-  }
-  async listFeedback() {
-    return this.db.select().from(feedbackSubmissions).orderBy(desc(feedbackSubmissions.createdAt));
   }
 };
 var storage = process.env.DATABASE_URL ? new DatabaseStorage() : new MemStorage();
@@ -100,14 +91,6 @@ async function registerRoutes(app2) {
     try {
       const submission = await storage.createFeedback(parsed.data);
       return res.status(201).json({ feedback: submission });
-    } catch (error) {
-      return next(error);
-    }
-  });
-  app2.get("/api/feedback", async (_req, res, next) => {
-    try {
-      const submissions = await storage.listFeedback();
-      return res.json({ feedback: submissions });
     } catch (error) {
       return next(error);
     }
