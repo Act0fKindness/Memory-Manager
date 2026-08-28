@@ -81,24 +81,22 @@ export default function StorageSummary({
 
 const styles = StyleSheet.create({
   container: {
-    marginHorizontal: 16,
-    marginBottom: 8,
-    backgroundColor: Colors.surface,
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: Colors.surfaceLight,
+    borderRadius: 14,
+    padding: 12,
   },
   mainStat: {
     alignItems: "center",
-    marginBottom: 16,
+    marginBottom: 8,
   },
   totalSize: {
     fontFamily: "Inter_700Bold",
-    fontSize: 28,
+    fontSize: 23,
     color: Colors.text,
   },
   totalLabel: {
     fontFamily: "Inter_400Regular",
-    fontSize: 13,
+    fontSize: 11,
     color: Colors.textSecondary,
     marginTop: 2,
   },
@@ -109,23 +107,23 @@ const styles = StyleSheet.create({
   stat: {
     flex: 1,
     alignItems: "center",
-    gap: 4,
-    paddingVertical: 8,
+    gap: 3,
+    paddingVertical: 5,
     borderRadius: 12,
   },
   statActive: {
     backgroundColor: Colors.surfaceHighlight,
   },
   statIcon: {
-    width: 32,
-    height: 32,
+    width: 28,
+    height: 28,
     borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
   },
   statValue: {
     fontFamily: "Inter_700Bold",
-    fontSize: 18,
+    fontSize: 16,
     color: Colors.text,
   },
   statValueActive: {

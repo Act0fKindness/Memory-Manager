@@ -55,8 +55,8 @@ export default function SortBar({ activeSort, onSortChange }: SortBarProps) {
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: 16,
-    paddingVertical: 6,
+    paddingHorizontal: 2,
+    paddingVertical: 2,
     gap: 6,
   },
   labelRow: {
@@ -72,12 +72,13 @@ const styles = StyleSheet.create({
   optionsRow: {
     flexDirection: "row",
     gap: 6,
+    flexWrap: "wrap",
   },
   sortButton: {
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: 6,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     borderRadius: 8,
     backgroundColor: Colors.surface,
     gap: 4,
