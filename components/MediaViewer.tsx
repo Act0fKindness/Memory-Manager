@@ -12,7 +12,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
-import { useVideoPlayer, VideoView, type VideoPlayer as ExpoVideoPlayer } from "expo-video";
+import { useVideoPlayer, VideoView } from "expo-video";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as MediaLibrary from "expo-media-library";
@@ -41,8 +41,6 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
   const [showCompressSheet, setShowCompressSheet] = React.useState(false);
   const [bottomBarHeight, setBottomBarHeight] = React.useState(0);
   const flatListRef = useRef<FlatList>(null);
-  const videoPlayer = useVideoPlayer(null);
-  const shouldPlayVideoRef = useRef(false);
 
   const currentAsset = assets[currentIndex] || assets[0];
   const isVideo = currentAsset?.mediaType === "video";
@@ -59,54 +57,6 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
   };
 
   const isKeeper = !!keepId && currentAsset?.id === keepId;
-
-  React.useEffect(() => {
-    const subscription = videoPlayer.addListener("statusChange", ({ status }) => {
-      if (status === "readyToPlay" && shouldPlayVideoRef.current) {
-        videoPlayer.play();
-      }
-    });
-    return () => subscription.remove();
-  }, [videoPlayer]);
-
-  React.useEffect(() => {
-    let cancelled = false;
-
-    if (!currentAsset || currentAsset.mediaType !== "video") {
-      shouldPlayVideoRef.current = false;
-      videoPlayer.pause();
-      return;
-    }
-
-    shouldPlayVideoRef.current = true;
-    videoPlayer.pause();
-
-    (async () => {
-      let uri = currentAsset.uri;
-      try {
-        const info = await MediaLibrary.getAssetInfoAsync(currentAsset.id, {
-          shouldDownloadFromNetwork: true,
-        });
-        const assetInfo = info as any;
-        uri = assetInfo.localUri || assetInfo.uri || currentAsset.uri;
-      } catch {}
-
-      if (cancelled) return;
-      try {
-        await videoPlayer.replaceAsync({ uri });
-        if (!cancelled && shouldPlayVideoRef.current) {
-          videoPlayer.play();
-        }
-      } catch (error) {
-        console.warn("Could not load video", currentAsset.id, error);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      shouldPlayVideoRef.current = false;
-    };
-  }, [currentAsset?.id, currentAsset?.mediaType, currentAsset?.uri, videoPlayer]);
 
   const handleSetKeep = () => {
     if (!onSetKeep || isKeeper) return;
@@ -155,9 +105,8 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
       height={height}
       topInset={insets.top}
       bottomBarHeight={bottomBarHeight}
-      videoPlayer={videoPlayer}
     />
-  ), [width, height, insets.top, bottomBarHeight, videoPlayer]);
+  ), [width, height, insets.top, bottomBarHeight]);
 
   return (
     <View style={styles.container}>
@@ -180,7 +129,7 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
           })}
           onScroll={handleSwipePosition}
           scrollEventThrottle={16}
-          removeClippedSubviews={false}
+          removeClippedSubviews
           maxToRenderPerBatch={3}
           windowSize={3}
         />
@@ -282,7 +231,7 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
   );
 }
 
-const MediaPage = React.memo(function MediaPage({ item, index, width, height, topInset, bottomBarHeight, videoPlayer }: { item: MediaAssetInfo; index: number; width: number; height: number; topInset: number; bottomBarHeight: number; videoPlayer: ExpoVideoPlayer }) {
+const MediaPage = React.memo(function MediaPage({ item, index, width, height, topInset, bottomBarHeight }: { item: MediaAssetInfo; index: number; width: number; height: number; topInset: number; bottomBarHeight: number }) {
   const activeIndex = React.useContext(ActiveIndexContext);
   const isActive = activeIndex === index;
   const isVideo = item.mediaType === "video";
@@ -292,7 +241,7 @@ const MediaPage = React.memo(function MediaPage({ item, index, width, height, to
     <View style={{ width, height }}>
       {isVideo ? (
         <View style={[styles.mediaContainer, { paddingTop: topInset, paddingBottom: bottomBarHeight }]}>
-          <VideoPage asset={item} player={videoPlayer} width={width} height={videoHeight} isActive={isActive} />
+          <VideoPlayer asset={item} width={width} height={videoHeight} isActive={isActive} />
         </View>
       ) : (
         <View style={styles.mediaContainer}>
@@ -307,31 +256,92 @@ const MediaPage = React.memo(function MediaPage({ item, index, width, height, to
   );
 });
 
-function VideoPage({
+function VideoPlayer({
   asset,
-  player,
   width,
   height,
   isActive,
 }: {
   asset: MediaAssetInfo;
-  player: ExpoVideoPlayer;
   width: number;
   height: number;
   isActive: boolean;
 }) {
-  if (!isActive) {
+  const [videoUri, setVideoUri] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const info = await MediaLibrary.getAssetInfoAsync(asset.id, {
+          shouldDownloadFromNetwork: true,
+        });
+        const assetInfo = info as any;
+        const uri = assetInfo.localUri || assetInfo.uri || asset.uri;
+        if (mounted) setVideoUri(uri);
+      } catch {
+        if (mounted) setVideoUri(asset.uri);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [asset.id, asset.uri]);
+
+  if (!videoUri) {
     return (
       <View style={styles.videoLoading}>
-        <Image
-          source={{ uri: asset.uri }}
-          style={{ width: width * 0.5, height: width * 0.5, borderRadius: 8 }}
-          contentFit="cover"
-        />
-        <View style={styles.playOverlayCenter}>
-          <Ionicons name="play-circle" size={64} color="rgba(255,255,255,0.7)" />
-        </View>
+        <ActivityIndicator size="large" color={Colors.primary} />
       </View>
+    );
+  }
+
+  return (
+    <ActiveVideoPlayer
+      uri={videoUri}
+      width={width}
+      height={height}
+      isActive={isActive}
+    />
+  );
+}
+
+function ActiveVideoPlayer({
+  uri,
+  width,
+  height,
+  isActive,
+}: {
+  uri: string;
+  width: number;
+  height: number;
+  isActive: boolean;
+}) {
+  const source = React.useMemo(() => ({ uri }), [uri]);
+  const player = useVideoPlayer(source);
+  const isActiveRef = React.useRef(isActive);
+
+  React.useEffect(() => {
+    isActiveRef.current = isActive;
+    if (!isActive) {
+      player.pause();
+    } else if (player.status === "readyToPlay") {
+      player.play();
+    }
+  }, [isActive, player]);
+
+  React.useEffect(() => {
+    const subscription = player.addListener("statusChange", ({ status }) => {
+      if (status === "readyToPlay" && isActiveRef.current) {
+        player.play();
+      }
+    });
+    return () => subscription.remove();
+  }, [player]);
+
+  if (!isActive) {
+    return (
+      <View style={{ width, height }} />
     );
   }
 
