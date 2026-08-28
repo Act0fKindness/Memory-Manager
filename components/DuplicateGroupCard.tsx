@@ -13,6 +13,7 @@ interface Props {
   onSetKeep: (groupId: string, assetId: string) => void;
   onDeleteOthers: (group: DuplicateGroup) => void;
   onDeleteAll: (group: DuplicateGroup) => void;
+  onOpenViewer: (group: DuplicateGroup, index: number) => void;
 }
 
 export default function DuplicateGroupCard({
@@ -22,13 +23,21 @@ export default function DuplicateGroupCard({
   onSetKeep,
   onDeleteOthers,
   onDeleteAll,
+  onOpenViewer,
 }: Props) {
+  const [selectMode, setSelectMode] = React.useState(false);
+
   const reasonLabel =
     group.reason === "burst"
       ? "Burst / similar shots"
       : group.reason === "exact-copy"
         ? "Exact copies"
         : "Visually similar";
+
+  const toggleSelectMode = () => {
+    if (Platform.OS !== "web") Haptics.selectionAsync();
+    setSelectMode((m) => !m);
+  };
 
   return (
     <View style={styles.container} testID={`duplicate-group-${group.id}`}>
@@ -57,7 +66,7 @@ export default function DuplicateGroupCard({
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.thumbsRow}
       >
-        {group.assets.map((asset) => {
+        {group.assets.map((asset, index) => {
           const isKeep = asset.id === group.recommendedKeepId;
           const willDelete = selectedToDelete.has(asset.id);
           return (
@@ -66,7 +75,10 @@ export default function DuplicateGroupCard({
               asset={asset}
               isKeep={isKeep}
               willDelete={willDelete}
-              onTap={() => onToggleAsset(asset.id)}
+              selectMode={selectMode}
+              onTap={() =>
+                selectMode ? onToggleAsset(asset.id) : onOpenViewer(group, index)
+              }
               onLongPress={() => onSetKeep(group.id, asset.id)}
             />
           );
@@ -74,10 +86,23 @@ export default function DuplicateGroupCard({
       </ScrollView>
 
       <Text style={styles.hint}>
-        Swipe to see all · Tap to toggle delete · Long-press to choose the one to keep
+        {selectMode
+          ? "Tap photos to mark them for deletion · Long-press to keep"
+          : "Tap a photo to compare full-screen · Long-press to keep"}
       </Text>
 
       <View style={styles.actionsRow}>
+        <Pressable
+          style={[styles.modeBtn, selectMode && styles.modeBtnActive]}
+          onPress={toggleSelectMode}
+          testID={`toggle-select-${group.id}`}
+        >
+          <Ionicons
+            name={selectMode ? "checkmark-done" : "checkmark-circle-outline"}
+            size={18}
+            color={selectMode ? Colors.white : Colors.primary}
+          />
+        </Pressable>
         <Pressable
           style={styles.keepBtn}
           onPress={() => {
@@ -109,12 +134,14 @@ function DuplicateThumb({
   asset,
   isKeep,
   willDelete,
+  selectMode,
   onTap,
   onLongPress,
 }: {
   asset: MediaAssetInfo;
   isKeep: boolean;
   willDelete: boolean;
+  selectMode: boolean;
   onTap: () => void;
   onLongPress: () => void;
 }) {
@@ -149,6 +176,9 @@ function DuplicateThumb({
             <Ionicons name="trash" size={16} color={Colors.white} />
           </View>
         </View>
+      )}
+      {selectMode && !isKeep && !willDelete && (
+        <View style={styles.selectCircle} />
       )}
       <View style={styles.sizeLabel}>
         <Text style={styles.sizeText}>
@@ -244,6 +274,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  selectCircle: {
+    position: "absolute",
+    top: 5,
+    right: 5,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+    borderColor: Colors.white,
+    backgroundColor: "rgba(0,0,0,0.25)",
+  },
   sizeLabel: {
     position: "absolute",
     bottom: 3,
@@ -280,6 +321,19 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 8,
     marginTop: 12,
+    alignItems: "stretch",
+  },
+  modeBtn: {
+    width: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    backgroundColor: "transparent",
+  },
+  modeBtnActive: {
+    backgroundColor: Colors.primary,
   },
   keepBtn: {
     flex: 1,

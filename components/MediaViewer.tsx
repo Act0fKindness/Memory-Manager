@@ -25,13 +25,16 @@ interface MediaViewerProps {
   assets: MediaAssetInfo[];
   initialIndex: number;
   onClose: () => void;
-  onDelete: (asset: MediaAssetInfo) => void;
-  onCompress: (asset: MediaAssetInfo, preset: CompressionPreset) => void;
+  onDelete?: (asset: MediaAssetInfo) => void;
+  onCompress?: (asset: MediaAssetInfo, preset: CompressionPreset) => void;
+  /** When provided, shows a "Keep" action to pick the keeper for a duplicate group. */
+  keepId?: string;
+  onSetKeep?: (asset: MediaAssetInfo) => void;
 }
 
 const ActiveIndexContext = React.createContext(0);
 
-export default function MediaViewer({ assets, initialIndex, onClose, onDelete, onCompress }: MediaViewerProps) {
+export default function MediaViewer({ assets, initialIndex, onClose, onDelete, onCompress, keepId, onSetKeep }: MediaViewerProps) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [currentIndex, setCurrentIndex] = React.useState(initialIndex);
@@ -50,10 +53,21 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
 
   const handleCompressConfirm = (preset: CompressionPreset) => {
     setShowCompressSheet(false);
-    onCompress(currentAsset, preset);
+    onCompress?.(currentAsset, preset);
+  };
+
+  const isKeeper = !!keepId && currentAsset?.id === keepId;
+
+  const handleSetKeep = () => {
+    if (!onSetKeep || isKeeper) return;
+    if (Platform.OS !== "web") {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    }
+    onSetKeep(currentAsset);
   };
 
   const handleDelete = () => {
+    if (!onDelete) return;
     if (Platform.OS !== "web") {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     }
@@ -158,7 +172,23 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
             <Text style={styles.actionLabel}>Close</Text>
           </Pressable>
 
-          {isPhoto && (
+          {onSetKeep && (
+            <Pressable
+              style={styles.actionButton}
+              onPress={handleSetKeep}
+              disabled={isKeeper}
+              testID="keep-viewer"
+            >
+              <View style={[styles.actionCircle, isKeeper ? styles.keeperCircle : styles.keepCircle]}>
+                <Ionicons name={isKeeper ? "star" : "star-outline"} size={22} color={Colors.white} />
+              </View>
+              <Text style={[styles.actionLabel, styles.keepLabel]}>
+                {isKeeper ? "Keeping" : "Keep this"}
+              </Text>
+            </Pressable>
+          )}
+
+          {isPhoto && onCompress && (
             <Pressable
               style={styles.actionButton}
               onPress={handleCompressPress}
@@ -171,16 +201,18 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
             </Pressable>
           )}
 
-          <Pressable
-            style={styles.actionButton}
-            onPress={handleDelete}
-            testID="delete-viewer"
-          >
-            <View style={[styles.actionCircle, styles.deleteCircle]}>
-              <Ionicons name="trash" size={22} color={Colors.white} />
-            </View>
-            <Text style={[styles.actionLabel, styles.deleteLabel]}>Delete</Text>
-          </Pressable>
+          {onDelete && (
+            <Pressable
+              style={styles.actionButton}
+              onPress={handleDelete}
+              testID="delete-viewer"
+            >
+              <View style={[styles.actionCircle, styles.deleteCircle]}>
+                <Ionicons name="trash" size={22} color={Colors.white} />
+              </View>
+              <Text style={[styles.actionLabel, styles.deleteLabel]}>Delete</Text>
+            </Pressable>
+          )}
         </View>
       </View>
 
@@ -370,6 +402,15 @@ const styles = StyleSheet.create({
   },
   compressCircle: {
     backgroundColor: "rgba(0, 201, 167, 0.3)",
+  },
+  keepCircle: {
+    backgroundColor: "rgba(0, 201, 167, 0.3)",
+  },
+  keeperCircle: {
+    backgroundColor: Colors.primary,
+  },
+  keepLabel: {
+    color: Colors.primary,
   },
   actionLabel: {
     fontFamily: "Inter_500Medium",

@@ -30,6 +30,7 @@ import {
   ImageHash,
 } from "@/lib/imageHash";
 import DuplicateGroupCard from "@/components/DuplicateGroupCard";
+import MediaViewer from "@/components/MediaViewer";
 
 export default function DuplicatesScreen() {
   const insets = useSafeAreaInsets();
@@ -52,6 +53,7 @@ export default function DuplicatesScreen() {
   const [keepOverrides, setKeepOverrides] = useState<Record<string, string>>({});
   const [selectedToDelete, setSelectedToDelete] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [viewer, setViewer] = useState<{ groupId: string; index: number } | null>(null);
 
   const scanRunId = useRef(0);
 
@@ -264,6 +266,15 @@ export default function DuplicatesScreen() {
     });
   }, [groups]);
 
+  const handleOpenViewer = useCallback((group: DuplicateGroup, index: number) => {
+    setViewer({ groupId: group.id, index });
+  }, []);
+
+  const viewerGroup = useMemo(
+    () => (viewer ? effectiveGroups.find((g) => g.id === viewer.groupId) ?? null : null),
+    [viewer, effectiveGroups]
+  );
+
   const handleDeleteOthersInGroup = useCallback(
     (group: DuplicateGroup) => {
       const keepId = group.recommendedKeepId;
@@ -439,6 +450,7 @@ export default function DuplicatesScreen() {
             onSetKeep={handleSetKeep}
             onDeleteOthers={handleDeleteOthersInGroup}
             onDeleteAll={handleDeleteAllInGroup}
+            onOpenViewer={handleOpenViewer}
           />
         )}
         ListHeaderComponent={
@@ -535,6 +547,16 @@ export default function DuplicatesScreen() {
             <Text style={styles.overlayText}>Deleting duplicates...</Text>
           </View>
         </View>
+      )}
+
+      {viewer && viewerGroup && viewerGroup.assets.length > 0 && (
+        <MediaViewer
+          assets={viewerGroup.assets}
+          initialIndex={Math.min(viewer.index, viewerGroup.assets.length - 1)}
+          keepId={viewerGroup.recommendedKeepId}
+          onSetKeep={(asset) => handleSetKeep(viewerGroup.id, asset.id)}
+          onClose={() => setViewer(null)}
+        />
       )}
     </View>
   );
