@@ -188,34 +188,13 @@ function pickRecommendedByQuality(assets: MediaAssetInfo[]): MediaAssetInfo {
 }
 
 /**
- * Exact-copy + burst detection within a single dimension bucket. Marks every
- * grouped asset in `assigned` so later perceptual matching can skip them.
+ * Burst detection within a single dimension bucket. Marks every grouped asset
+ * in `assigned` so later visual matching can skip them.
  */
 function findGroupsInBucket(bucket: MediaAssetInfo[], assigned: Set<string>): DuplicateGroup[] {
   if (bucket.length < 2) return [];
 
   const groups: DuplicateGroup[] = [];
-
-  const exactBySize = new Map<number, MediaAssetInfo[]>();
-  for (const a of bucket) {
-    if (a.fileSize <= 0) continue;
-    const arr = exactBySize.get(a.fileSize);
-    if (arr) arr.push(a);
-    else exactBySize.set(a.fileSize, [a]);
-  }
-  for (const arr of exactBySize.values()) {
-    if (arr.length < 2) continue;
-    for (const a of arr) assigned.add(a.id);
-    const recommended = pickRecommendedByQuality(arr);
-    const totalSize = arr.reduce((s, a) => s + a.fileSize, 0);
-    groups.push({
-      id: `exact-${arr[0].id}`,
-      assets: arr,
-      recommendedKeepId: recommended.id,
-      potentialSavings: Math.max(0, totalSize - recommended.fileSize),
-      reason: "exact-copy",
-    });
-  }
 
   const remaining = bucket
     .filter((a) => !assigned.has(a.id))
@@ -248,6 +227,40 @@ function findGroupsInBucket(bucket: MediaAssetInfo[], assigned: Set<string>): Du
   }
 
   return groups;
+}
+
+/**
+ * Groups photos whose visual fingerprints are identical. Asset IDs, filenames,
+ * file sizes, and encoded metadata are deliberately ignored.
+ */
+function appendExactVisualGroups(
+  photos: MediaAssetInfo[],
+  hashes: Map<string, string>,
+  assigned: Set<string>,
+  groups: DuplicateGroup[],
+): void {
+  const byHash = new Map<string, MediaAssetInfo[]>();
+  for (const photo of photos) {
+    const hash = hashes.get(photo.id);
+    if (!hash) continue;
+    const matches = byHash.get(hash);
+    if (matches) matches.push(photo);
+    else byHash.set(hash, [photo]);
+  }
+
+  for (const matches of byHash.values()) {
+    if (matches.length < 2) continue;
+    for (const asset of matches) assigned.add(asset.id);
+    const recommended = pickRecommendedByQuality(matches);
+    const totalSize = matches.reduce((sum, asset) => sum + asset.fileSize, 0);
+    groups.push({
+      id: `exact-${matches[0].id}`,
+      assets: matches,
+      recommendedKeepId: recommended.id,
+      potentialSavings: Math.max(0, totalSize - recommended.fileSize),
+      reason: "exact-copy",
+    });
+  }
 }
 
 /**
@@ -387,6 +400,9 @@ export function findDuplicateGroups(
 
   const groups: DuplicateGroup[] = [];
   const assigned = new Set<string>();
+  if (hashes && hashes.size >= 2) {
+    appendExactVisualGroups(photos, hashes, assigned, groups);
+  }
   for (const bucket of buckets.values()) {
     const found = findGroupsInBucket(bucket, assigned);
     if (found.length) groups.push(...found);
@@ -430,6 +446,9 @@ export async function findDuplicateGroupsStreaming(
 
   const groups: DuplicateGroup[] = [];
   const assigned = new Set<string>();
+  if (hashes && hashes.size >= 2) {
+    appendExactVisualGroups(photos, hashes, assigned, groups);
+  }
   let processedBuckets = 0;
   let lastEmitCount = 0;
 
