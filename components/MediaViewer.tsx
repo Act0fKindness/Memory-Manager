@@ -85,7 +85,7 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
     );
   };
 
-  const handleSwipePosition = useCallback(
+  const handleSwipeEnd = useCallback(
     (event: any) => {
       const offsetX = event.nativeEvent.contentOffset.x;
       const nextIndex = Math.max(
@@ -127,8 +127,8 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
             offset: width * index,
             index,
           })}
-          onScroll={handleSwipePosition}
-          scrollEventThrottle={16}
+          onScrollEndDrag={handleSwipeEnd}
+          onMomentumScrollEnd={handleSwipeEnd}
           removeClippedSubviews
           maxToRenderPerBatch={3}
           windowSize={3}
