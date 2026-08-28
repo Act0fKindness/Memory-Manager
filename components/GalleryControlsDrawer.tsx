@@ -162,7 +162,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 20,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.white,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: 1,
@@ -205,7 +205,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontFamily: "Inter_600SemiBold",
     fontSize: 14,
-    color: Colors.text,
+    color: Colors.background,
   },
   headerDetail: {
     fontFamily: "Inter_400Regular",
