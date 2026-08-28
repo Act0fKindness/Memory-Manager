@@ -47,6 +47,7 @@ export default function DuplicatesScreen() {
   const [scanTotal, setScanTotal] = useState(0);
   const [analyzing, setAnalyzing] = useState(false);
   const [groups, setGroups] = useState<DuplicateGroup[]>([]);
+  const [scanIssue, setScanIssue] = useState<string | null>(null);
   const [keepOverrides, setKeepOverrides] = useState<Record<string, string>>({});
   const [selectedToDelete, setSelectedToDelete] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
@@ -63,6 +64,7 @@ export default function DuplicatesScreen() {
     setScanTotal(0);
     setAnalyzing(false);
     setGroups([]);
+    setScanIssue(null);
     setKeepOverrides({});
     setSelectedToDelete(new Set());
     setScanPhase("listing");
@@ -118,6 +120,15 @@ export default function DuplicatesScreen() {
             setHashProgress({ processed: p.processed, total: p.total });
           },
         );
+        if (all.length > 0 && hashes.size === 0) {
+          setScanIssue(
+            "The app could list your photos but could not read their image content. If you're using Expo Go, use a development build and grant full photo access."
+          );
+        } else if (hashes.size < all.length) {
+          setScanIssue(
+            `Only ${hashes.size} of ${all.length} photos could be checked by image content. Cloud-only or restricted photos may be missing from these results.`
+          );
+        }
         pruneHashCache(new Set(all.map((a) => a.id))).catch(() => {});
       } catch (err) {
         console.warn("Perceptual hashing failed, falling back to heuristic only:", err);
@@ -449,6 +460,7 @@ export default function DuplicatesScreen() {
                     ? "Your photo library looks tidy."
                     : `${totalDuplicateCount} photos · up to ${formatFileSize(totalPotentialSavings)} can be freed`}
                 </Text>
+                {scanIssue ? <Text style={styles.scanIssue}>{scanIssue}</Text> : null}
                 <Pressable style={styles.rescanBtn} onPress={scanLibrary} testID="rescan-btn">
                   <Ionicons name="refresh" size={14} color={Colors.primary} />
                   <Text style={styles.rescanText}>Rescan</Text>
@@ -463,7 +475,9 @@ export default function DuplicatesScreen() {
               <Ionicons name="checkmark-circle" size={56} color={Colors.success} />
               <Text style={styles.emptyTitle}>You're all clean</Text>
               <Text style={styles.emptyText}>
-                We didn't find any obvious duplicate or burst photos in your library.
+                {scanIssue
+                  ? "Duplicate detection could not check the full image content."
+                  : "We didn't find any obvious duplicate or burst photos in your library."}
               </Text>
             </View>
           ) : null
@@ -566,6 +580,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: Colors.textSecondary,
     marginTop: 4,
+  },
+  scanIssue: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 12,
+    lineHeight: 17,
+    color: Colors.danger,
+    marginTop: 8,
   },
   summaryText: {
     fontFamily: "Inter_500Medium",

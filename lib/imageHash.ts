@@ -24,6 +24,7 @@ type HashCache = Record<string, CacheEntry>;
 
 let cacheMemory: HashCache | null = null;
 let cacheDirty = false;
+let fingerprintWarningCount = 0;
 
 export async function loadHashCache(): Promise<HashCache> {
   if (cacheMemory) return cacheMemory;
@@ -115,7 +116,9 @@ export function hammingDistance(a: ImageHash, b: ImageHash): number {
 async function resolveLocalUri(assetId: string, fallbackUri: string): Promise<string> {
   try {
     const info = await MediaLibrary.getAssetInfoAsync(assetId, {
-      shouldDownloadFromNetwork: false,
+      // Duplicate detection needs readable image bytes. iCloud-backed photos
+      // often only expose a ph:// URI until MediaLibrary downloads them.
+      shouldDownloadFromNetwork: true,
     });
     return (info as any).localUri || (info as any).uri || fallbackUri;
   } catch {
@@ -171,7 +174,11 @@ export async function computeImageHash(
       out[y] = byte;
     }
     return bytesToHex(out);
-  } catch {
+  } catch (error) {
+    if (fingerprintWarningCount < 3) {
+      console.warn("Could not fingerprint photo", assetId, error);
+      fingerprintWarningCount++;
+    }
     return null;
   }
 }
