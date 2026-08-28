@@ -21,7 +21,7 @@ interface GalleryControlsDrawerProps {
   onSortChange: (sort: SortOption) => void;
 }
 
-export const COLLAPSED_DRAWER_HEIGHT = 72;
+export const COLLAPSED_DRAWER_HEIGHT = 104;
 export const EXPANDED_DRAWER_HEIGHT = 350;
 
 export default function GalleryControlsDrawer({
@@ -212,10 +212,8 @@ const styles = StyleSheet.create({
   chevron: {
     width: 32,
     height: 32,
-    borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: Colors.surfaceHighlight,
   },
   content: {
     paddingHorizontal: 12,
