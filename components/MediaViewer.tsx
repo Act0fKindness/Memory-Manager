@@ -85,13 +85,17 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
     );
   };
 
-  const onViewableItemsChanged = useCallback(({ viewableItems }: any) => {
-    if (viewableItems.length > 0) {
-      setCurrentIndex(viewableItems[0].index ?? 0);
-    }
-  }, []);
-
-  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50 }).current;
+  const handleSwipeEnd = useCallback(
+    (event: any) => {
+      const offsetX = event.nativeEvent.contentOffset.x;
+      const nextIndex = Math.max(
+        0,
+        Math.min(assets.length - 1, Math.round(offsetX / width))
+      );
+      setCurrentIndex(nextIndex);
+    },
+    [assets.length, width]
+  );
 
   const renderItem = useCallback(({ item, index }: { item: MediaAssetInfo; index: number }) => (
     <MediaPage
@@ -123,8 +127,7 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
             offset: width * index,
             index,
           })}
-          onViewableItemsChanged={onViewableItemsChanged}
-          viewabilityConfig={viewabilityConfig}
+          onMomentumScrollEnd={handleSwipeEnd}
           removeClippedSubviews={false}
           maxToRenderPerBatch={3}
           windowSize={3}
