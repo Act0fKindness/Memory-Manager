@@ -85,7 +85,7 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
     );
   };
 
-  const handleSwipeEnd = useCallback(
+  const handleSwipePosition = useCallback(
     (event: any) => {
       const offsetX = event.nativeEvent.contentOffset.x;
       const nextIndex = Math.max(
@@ -127,7 +127,8 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
             offset: width * index,
             index,
           })}
-          onMomentumScrollEnd={handleSwipeEnd}
+          onScroll={handleSwipePosition}
+          scrollEventThrottle={16}
           removeClippedSubviews={false}
           maxToRenderPerBatch={3}
           windowSize={3}
@@ -274,21 +275,6 @@ function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo
     })();
     return () => { mounted = false; };
   }, [asset.id]);
-
-  if (!isActive) {
-    return (
-      <View style={styles.videoLoading}>
-        <Image
-          source={{ uri: asset.uri }}
-          style={{ width: width * 0.5, height: width * 0.5, borderRadius: 8 }}
-          contentFit="cover"
-        />
-        <View style={styles.playOverlayCenter}>
-          <Ionicons name="play-circle" size={64} color="rgba(255,255,255,0.7)" />
-        </View>
-      </View>
-    );
-  }
 
   if (!videoUri) {
     return (
