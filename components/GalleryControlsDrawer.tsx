@@ -210,7 +210,7 @@ const styles = StyleSheet.create({
   headerDetail: {
     fontFamily: "Inter_400Regular",
     fontSize: 11,
-    color: Colors.textSecondary,
+    color: "#52637F",
     marginTop: 1,
   },
   chevron: {
@@ -236,7 +236,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
     fontSize: 10,
     letterSpacing: 1,
-    color: Colors.textSecondary,
+    color: "#52637F",
   },
   expandedViewingValue: {
     fontFamily: "Inter_700Bold",

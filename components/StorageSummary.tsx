@@ -81,9 +81,11 @@ export default function StorageSummary({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.white,
     borderRadius: 14,
     padding: 12,
+    borderWidth: 1,
+    borderColor: "#DCE4EE",
   },
   mainStat: {
     alignItems: "center",
@@ -92,12 +94,12 @@ const styles = StyleSheet.create({
   totalSize: {
     fontFamily: "Inter_700Bold",
     fontSize: 23,
-    color: Colors.text,
+    color: Colors.background,
   },
   totalLabel: {
     fontFamily: "Inter_400Regular",
     fontSize: 11,
-    color: Colors.textSecondary,
+    color: "#52637F",
     marginTop: 2,
   },
   statsRow: {
@@ -112,7 +114,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   statActive: {
-    backgroundColor: Colors.surfaceHighlight,
+    backgroundColor: "rgba(0, 201, 167, 0.1)",
   },
   statIcon: {
     width: 28,
@@ -124,7 +126,7 @@ const styles = StyleSheet.create({
   statValue: {
     fontFamily: "Inter_700Bold",
     fontSize: 16,
-    color: Colors.text,
+    color: Colors.background,
   },
   statValueActive: {
     color: Colors.primary,
@@ -132,7 +134,7 @@ const styles = StyleSheet.create({
   statLabel: {
     fontFamily: "Inter_400Regular",
     fontSize: 11,
-    color: Colors.textSecondary,
+    color: "#52637F",
   },
   statLabelActive: {
     color: Colors.primary,
@@ -140,6 +142,6 @@ const styles = StyleSheet.create({
   divider: {
     width: 1,
     height: 40,
-    backgroundColor: Colors.border,
+    backgroundColor: "#DCE4EE",
   },
 });

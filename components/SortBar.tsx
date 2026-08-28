@@ -21,7 +21,7 @@ export default function SortBar({ activeSort, onSortChange }: SortBarProps) {
   return (
     <View style={styles.container}>
       <View style={styles.labelRow}>
-        <Ionicons name="swap-vertical" size={14} color={Colors.textSecondary} />
+        <Ionicons name="swap-vertical" size={14} color="#52637F" />
         <Text style={styles.label}>Sort by</Text>
       </View>
       <View style={styles.optionsRow}>
@@ -40,7 +40,7 @@ export default function SortBar({ activeSort, onSortChange }: SortBarProps) {
               <Ionicons
                 name={option.icon}
                 size={13}
-                color={isActive ? Colors.white : Colors.textMuted}
+                color={isActive ? Colors.white : "#52637F"}
               />
               <Text style={[styles.sortLabel, isActive && styles.sortLabelActive]}>
                 {option.label}
@@ -67,7 +67,7 @@ const styles = StyleSheet.create({
   label: {
     fontFamily: "Inter_500Medium",
     fontSize: 12,
-    color: Colors.textSecondary,
+    color: "#52637F",
   },
   optionsRow: {
     flexDirection: "row",
@@ -80,7 +80,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 9,
     borderRadius: 8,
-    backgroundColor: Colors.surface,
+    backgroundColor: "#EDF2F7",
     gap: 4,
   },
   sortButtonActive: {
@@ -89,7 +89,7 @@ const styles = StyleSheet.create({
   sortLabel: {
     fontFamily: "Inter_500Medium",
     fontSize: 12,
-    color: Colors.textMuted,
+    color: "#35445F",
   },
   sortLabelActive: {
     color: Colors.white,
