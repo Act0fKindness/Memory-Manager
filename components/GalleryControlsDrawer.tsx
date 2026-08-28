@@ -131,25 +131,21 @@ export default function GalleryControlsDrawer({
             </Text>
           </View>
           <View style={styles.chevron}>
-            <Ionicons name={expanded ? "chevron-down" : "chevron-up"} size={18} color={Colors.textSecondary} />
+            <Ionicons name={expanded ? "chevron-down" : "chevron-up"} size={18} color={Colors.primary} />
           </View>
         </View>
       </Pressable>
 
       <View style={styles.content}>
-        <View style={styles.expandedViewing}>
-          <Text style={styles.expandedViewingLabel}>VIEWING</Text>
-          <Text style={styles.expandedViewingValue}>{filterLabel}</Text>
-        </View>
-          <StorageSummary
-            totalItems={totalItems}
-            totalSize={totalSize}
-            photoCount={photoCount}
-            videoCount={videoCount}
-            activeFilter={activeFilter}
-            onFilterChange={onFilterChange}
-          />
-          <SortBar activeSort={activeSort} onSortChange={onSortChange} />
+        <StorageSummary
+          totalItems={totalItems}
+          totalSize={totalSize}
+          photoCount={photoCount}
+          videoCount={videoCount}
+          activeFilter={activeFilter}
+          onFilterChange={onFilterChange}
+        />
+        <SortBar activeSort={activeSort} onSortChange={onSortChange} />
       </View>
     </Animated.View>
   );
@@ -224,23 +220,5 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: 12,
     gap: 8,
-  },
-  expandedViewing: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    paddingHorizontal: 4,
-    paddingTop: 2,
-  },
-  expandedViewingLabel: {
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 10,
-    letterSpacing: 1,
-    color: "#52637F",
-  },
-  expandedViewingValue: {
-    fontFamily: "Inter_700Bold",
-    fontSize: 18,
-    color: Colors.primary,
   },
 });
