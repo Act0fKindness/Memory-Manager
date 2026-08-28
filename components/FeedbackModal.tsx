@@ -34,6 +34,7 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [showInbox, setShowInbox] = useState(false);
 
   const resetForm = () => {
@@ -41,6 +42,7 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
     setMessage("");
     setSubmitting(false);
     setSubmitted(false);
+    setSubmitError("");
   };
 
   const handleClose = () => {
@@ -54,6 +56,7 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
     if (!trimmedMessage || submitting) return;
 
     setSubmitting(true);
+    setSubmitError("");
     try {
       await apiRequest("POST", "/api/feedback", {
         category,
@@ -62,6 +65,7 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
       setSubmitted(true);
       setMessage("");
     } catch {
+      setSubmitError("Your response could not be sent. Please check your connection and try again.");
       setSubmitting(false);
     }
   };
@@ -140,6 +144,13 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
                 accessibilityLabel="Feedback message"
               />
               <Text style={styles.characterCount}>{message.length}/2000</Text>
+
+              {submitError ? (
+                <View style={styles.errorMessage}>
+                  <Ionicons name="alert-circle-outline" size={16} color={Colors.danger} />
+                  <Text style={styles.errorMessageText}>{submitError}</Text>
+                </View>
+              ) : null}
 
               <Pressable
                 style={[styles.primaryButton, (!message.trim() || submitting) && styles.disabledButton]}
@@ -405,7 +416,23 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: "#8B9DC3",
     marginTop: 5,
-    marginBottom: 14,
+    marginBottom: 12,
+  },
+  errorMessage: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 6,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: "rgba(255, 71, 87, 0.08)",
+    marginBottom: 12,
+  },
+  errorMessageText: {
+    flex: 1,
+    fontFamily: "Inter_400Regular",
+    fontSize: 12,
+    lineHeight: 17,
+    color: "#9A2835",
   },
   primaryButton: {
     minHeight: 50,
