@@ -17,6 +17,7 @@ interface GalleryControlsDrawerProps {
   activeFilter: MediaFilter;
   activeSort: SortOption;
   onToggle: () => void;
+  onOpenFeedback: () => void;
   onFilterChange: (filter: MediaFilter) => void;
   onSortChange: (sort: SortOption) => void;
 }
@@ -34,6 +35,7 @@ export default function GalleryControlsDrawer({
   activeFilter,
   activeSort,
   onToggle,
+  onOpenFeedback,
   onFilterChange,
   onSortChange,
 }: GalleryControlsDrawerProps) {
@@ -105,6 +107,15 @@ export default function GalleryControlsDrawer({
       ]}
     >
       <Pressable
+        style={styles.feedbackButton}
+        onPress={onOpenFeedback}
+        accessibilityRole="button"
+        accessibilityLabel="Send feedback or report an issue"
+        hitSlop={6}
+      >
+        <Ionicons name="chatbubble-ellipses-outline" size={18} color={Colors.primaryDark} />
+      </Pressable>
+      <Pressable
         onPress={() => {
           if (didDrag.current) {
             didDrag.current = false;
@@ -168,6 +179,24 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.28,
     shadowRadius: 18,
     elevation: 20,
+  },
+  feedbackButton: {
+    position: "absolute",
+    right: 18,
+    top: -46,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: Colors.white,
+    borderWidth: 1,
+    borderColor: "#DCE4EE",
+    shadowColor: Colors.black,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.16,
+    shadowRadius: 7,
+    elevation: 8,
   },
   drawerHeader: {
     paddingHorizontal: 18,

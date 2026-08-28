@@ -38,6 +38,7 @@ import GalleryControlsDrawer, {
 import MediaViewer from "@/components/MediaViewer";
 import PermissionScreen from "@/components/PermissionScreen";
 import CompressSheet from "@/components/CompressSheet";
+import FeedbackModal from "@/components/FeedbackModal";
 
 const NUM_COLUMNS = 3;
 
@@ -123,6 +124,7 @@ function NativeGalleryScreen() {
   const [showBulkCompressSheet, setShowBulkCompressSheet] = useState(false);
   const [compressingProgress, setCompressingProgress] = useState<{ current: number; total: number; bytesSaved: number } | null>(null);
   const [controlsExpanded, setControlsExpanded] = useState(false);
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
 
   const selectedPhotoCount = useMemo(
     () => assets.filter((a) => selectedIds.has(a.id) && a.mediaType === "photo").length,
@@ -666,6 +668,7 @@ function NativeGalleryScreen() {
           activeFilter={filter}
           activeSort={sortBy}
           onToggle={() => setControlsExpanded((current) => !current)}
+          onOpenFeedback={() => setShowFeedbackModal(true)}
           onFilterChange={handleFilterChange}
           onSortChange={handleSortChange}
         />
@@ -759,6 +762,11 @@ function NativeGalleryScreen() {
           }}
         />
       )}
+
+      <FeedbackModal
+        visible={showFeedbackModal}
+        onClose={() => setShowFeedbackModal(false)}
+      />
     </View>
   );
 }
