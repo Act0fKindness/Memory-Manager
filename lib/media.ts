@@ -150,9 +150,14 @@ export interface DuplicateGroup {
 }
 
 const BURST_WINDOW_MS = 5000;
-const DEFAULT_PHASH_THRESHOLD = 10;
+// Re-saved or shared copies of the same image can differ in compression,
+// colour conversion, or orientation metadata. A 16-bit dHash tolerance catches
+// those visually identical copies while the review UI lets users validate them.
+const DEFAULT_PHASH_THRESHOLD = 16;
 
-const LSH_BANDS = 11;
+// Keep one more band than the accepted Hamming distance so every match within
+// the threshold is guaranteed to collide in at least one LSH bucket.
+const LSH_BANDS = 17;
 const HASH_BITS = 64;
 
 function hexToBytesLocal(hex: string): Uint8Array {

@@ -35,6 +35,7 @@ export default function DuplicatesScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [permission] = MediaLibrary.usePermissions();
+  const accessPrivileges = (permission as any)?.accessPrivileges;
 
   const [scanning, setScanning] = useState(false);
   const [scanPhase, setScanPhase] = useState<"idle" | "listing" | "fingerprinting" | "matching">("idle");
@@ -103,6 +104,15 @@ export default function DuplicatesScreen() {
       }
 
       setScanning(false);
+      if (all.length === 0) {
+        setScanIssue(
+          "No photos were available to scan. Grant full photo-library access and use a development build if Expo Go is restricting access."
+        );
+      } else if (accessPrivileges === "limited") {
+        setScanIssue(
+          `Only the ${all.length} photos allowed by limited access were scanned. Grant full photo-library access to check the complete library.`
+        );
+      }
 
       setScanPhase("fingerprinting");
       setHashProgress({ processed: 0, total: all.length });
@@ -168,7 +178,7 @@ export default function DuplicatesScreen() {
         setScanPhase("idle");
       }
     }
-  }, []);
+  }, [accessPrivileges]);
 
   useEffect(() => {
     if (permission?.granted) {
