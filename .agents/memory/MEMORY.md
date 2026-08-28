@@ -1,0 +1,1 @@
+- [Exact LSH matching](exact-lsh-matching.md) — preserve Hamming-threshold recall with non-empty bands, nearby-bucket probes, and broad-radius fallback.

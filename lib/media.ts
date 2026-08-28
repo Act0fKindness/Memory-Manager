@@ -155,10 +155,17 @@ const BURST_WINDOW_MS = 5000;
 // those visually identical copies while the review UI lets users validate them.
 const DEFAULT_PHASH_THRESHOLD = 16;
 
-// Keep one more band than the accepted Hamming distance so every match within
-// the threshold is guaranteed to collide in at least one LSH bucket.
-const LSH_BANDS = 17;
 const HASH_BITS = 64;
+// Six non-empty bands keep each bucket reasonably selective for a 64-bit hash.
+// Nearby buckets are probed below so the index remains exact for the supported
+// Hamming threshold instead of relying on a lossy single-bucket lookup.
+const LSH_BAND_WIDTHS = [11, 11, 11, 11, 10, 10] as const;
+const LSH_BANDS = LSH_BAND_WIDTHS.length;
+const LSH_BUCKETS_PER_BAND = 1 << Math.max(...LSH_BAND_WIDTHS);
+const LSH_BAND_OFFSETS = LSH_BAND_WIDTHS.reduce<number[]>((offsets, width, index) => {
+  offsets[index] = (offsets[index - 1] ?? 0) + (index === 0 ? 0 : LSH_BAND_WIDTHS[index - 1]);
+  return offsets;
+}, []);
 
 function hexToBytesLocal(hex: string): Uint8Array {
   const len = hex.length >> 1;
@@ -169,10 +176,9 @@ function hexToBytesLocal(hex: string): Uint8Array {
   return out;
 }
 
-function bandKey(bytes: Uint8Array, bandIndex: number): string {
-  const bitsPerBand = Math.ceil(HASH_BITS / LSH_BANDS);
-  const startBit = bandIndex * bitsPerBand;
-  const numBits = Math.min(bitsPerBand, HASH_BITS - startBit);
+function bandValue(bytes: Uint8Array, bandIndex: number): number {
+  const startBit = LSH_BAND_OFFSETS[bandIndex];
+  const numBits = LSH_BAND_WIDTHS[bandIndex];
   let val = 0;
   for (let i = 0; i < numBits; i++) {
     const bit = startBit + i;
@@ -180,7 +186,25 @@ function bandKey(bytes: Uint8Array, bandIndex: number): string {
     const bitInByte = 7 - (bit & 7);
     val = (val << 1) | ((byte >> bitInByte) & 1);
   }
-  return `${bandIndex}:${val}`;
+  return val;
+}
+
+function bitCount(value: number): number {
+  let count = 0;
+  while (value) {
+    count += value & 1;
+    value >>>= 1;
+  }
+  return count;
+}
+
+function makeProbeMasks(width: number, maxDistance: number): number[] {
+  const masks: number[] = [];
+  const limit = 1 << width;
+  for (let mask = 0; mask < limit; mask++) {
+    if (bitCount(mask) <= maxDistance) masks.push(mask);
+  }
+  return masks;
 }
 
 function pickRecommendedByQuality(assets: MediaAssetInfo[]): MediaAssetInfo {
@@ -307,19 +331,6 @@ function appendPerceptualGroups(
     bytesByIndex[i] = hexToBytesLocal(hashes.get(hashable[i].id)!);
   }
 
-  // LSH bucketing: split the 64-bit hash into LSH_BANDS bands. By pigeonhole,
-  // any two hashes within Hamming distance < LSH_BANDS share at least one
-  // identical band, so we only compare pairs that collide in some band.
-  const lshBuckets = new Map<string, number[]>();
-  for (let i = 0; i < n; i++) {
-    for (let b = 0; b < LSH_BANDS; b++) {
-      const key = bandKey(bytesByIndex[i], b);
-      const arr = lshBuckets.get(key);
-      if (arr) arr.push(i);
-      else lshBuckets.set(key, [i]);
-    }
-  }
-
   const popTable = new Uint8Array(256);
   for (let k = 0; k < 256; k++) {
     let v = k;
@@ -336,23 +347,70 @@ function appendPerceptualGroups(
     return d;
   };
 
-  // Clamp the comparison threshold to the LSH recall guarantee: with LSH_BANDS
-  // bands, pigeonhole only guarantees that pairs within Hamming distance
-  // < LSH_BANDS collide in some band, so a larger requested threshold could
-  // silently miss matches.
-  const effectiveThreshold = Math.min(phashThreshold, LSH_BANDS - 1);
-  const seenPairs = new Set<number>();
-  for (const indices of lshBuckets.values()) {
-    if (indices.length < 2) continue;
-    for (let a = 0; a < indices.length; a++) {
-      for (let b = a + 1; b < indices.length; b++) {
-        const lo = indices[a] < indices[b] ? indices[a] : indices[b];
-        const hi = indices[a] < indices[b] ? indices[b] : indices[a];
-        const pairKey = lo * n + hi;
-        if (seenPairs.has(pairKey)) continue;
-        seenPairs.add(pairKey);
-        if (hammingBytes(bytesByIndex[lo], bytesByIndex[hi]) <= effectiveThreshold) {
-          union(hashable[lo].id, hashable[hi].id);
+  const effectiveThreshold = Math.max(
+    0,
+    Math.min(HASH_BITS, Math.floor(phashThreshold)),
+  );
+  const probeRadius = Math.floor(effectiveThreshold / LSH_BANDS);
+
+  // Small libraries and very broad search radii are faster with a direct
+  // pass than with the bookkeeping needed to probe many neighboring buckets.
+  if (n < 256 || probeRadius >= 3) {
+    for (let i = 0; i < n; i++) {
+      for (let candidate = i + 1; candidate < n; candidate++) {
+        if (hammingBytes(bytesByIndex[i], bytesByIndex[candidate]) <= effectiveThreshold) {
+          union(hashable[i].id, hashable[candidate].id);
+        }
+      }
+    }
+  } else {
+    // Split the 64-bit hash into non-empty bands. A pair at distance d has at
+    // least one band with no more than floor(d / LSH_BANDS) changed bits, so
+    // probing nearby values gives an exact candidate set for the threshold.
+    const lshBuckets: (number[] | undefined)[] = new Array(
+      LSH_BANDS * LSH_BUCKETS_PER_BAND,
+    );
+    const bandValuesByBand = LSH_BAND_WIDTHS.map(() => new Uint16Array(n));
+    for (let i = 0; i < n; i++) {
+      for (let b = 0; b < LSH_BANDS; b++) {
+        const value = bandValue(bytesByIndex[i], b);
+        bandValuesByBand[b][i] = value;
+        const key = b * LSH_BUCKETS_PER_BAND + value;
+        const arr = lshBuckets[key];
+        if (arr) arr.push(i);
+        else lshBuckets[key] = [i];
+      }
+    }
+
+    const probeMasksByBand = LSH_BAND_WIDTHS.map((width) =>
+      makeProbeMasks(width, Math.min(probeRadius, width)),
+    );
+
+    // A per-photo marker removes candidates repeated across bands without
+    // retaining a potentially large global pair set.
+    const candidateMarks = new Int32Array(n);
+    const candidateIndices: number[] = [];
+    for (let i = 0; i < n; i++) {
+      candidateIndices.length = 0;
+      const marker = i + 1;
+      for (let b = 0; b < LSH_BANDS; b++) {
+        const value = bandValuesByBand[b][i];
+        for (const mask of probeMasksByBand[b]) {
+          const key = b * LSH_BUCKETS_PER_BAND + (value ^ mask);
+          const indices = lshBuckets[key];
+          if (!indices) continue;
+          for (const candidate of indices) {
+            if (candidate > i && candidateMarks[candidate] !== marker) {
+              candidateMarks[candidate] = marker;
+              candidateIndices.push(candidate);
+            }
+          }
+        }
+      }
+
+      for (const candidate of candidateIndices) {
+        if (hammingBytes(bytesByIndex[i], bytesByIndex[candidate]) <= effectiveThreshold) {
+          union(hashable[i].id, hashable[candidate].id);
         }
       }
     }
