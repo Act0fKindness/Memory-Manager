@@ -259,7 +259,9 @@ function VideoPlayer({ asset, width, height, isActive }: { asset: MediaAssetInfo
     let mounted = true;
     (async () => {
       try {
-        const info = await MediaLibrary.getAssetInfoAsync(asset.id);
+        const info = await MediaLibrary.getAssetInfoAsync(asset.id, {
+          shouldDownloadFromNetwork: true,
+        });
         const assetInfo = info as any;
         const uri = assetInfo.localUri || assetInfo.uri || asset.uri;
         if (mounted) setVideoUri(uri);
@@ -302,14 +304,42 @@ function ActiveVideoPlayer({
 }) {
   const source = React.useMemo(() => ({ uri }), [uri]);
   const player = useVideoPlayer(source);
+  const isActiveRef = React.useRef(isActive);
+  const retryCountRef = React.useRef(0);
+
+  React.useEffect(() => {
+    isActiveRef.current = isActive;
+  }, [isActive]);
+
+  React.useEffect(() => {
+    const subscription = player.addListener("statusChange", ({ status }) => {
+      if (status === "readyToPlay") {
+        retryCountRef.current = 0;
+        if (isActiveRef.current) player.play();
+        return;
+      }
+
+      if (status === "error" && isActiveRef.current && retryCountRef.current < 1) {
+        retryCountRef.current++;
+        player.replaceAsync(source).catch(() => {});
+      }
+    });
+
+    return () => subscription.remove();
+  }, [player, source]);
 
   React.useEffect(() => {
     if (isActive) {
-      player.play();
+      if (player.status === "readyToPlay") {
+        player.play();
+      } else if (player.status === "error" && retryCountRef.current < 1) {
+        retryCountRef.current++;
+        player.replaceAsync(source).catch(() => {});
+      }
     } else {
       player.pause();
     }
-  }, [isActive, player]);
+  }, [isActive, player, source]);
 
   return (
     <VideoView
