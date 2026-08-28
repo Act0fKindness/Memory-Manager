@@ -129,7 +129,7 @@ export default function DuplicatesScreen() {
       setKeepOverrides({});
 
       const selection = new Set<string>();
-      await findDuplicateGroupsStreaming(
+      const finalGroups = await findDuplicateGroupsStreaming(
         all,
         (partial) => {
           if (isStale()) return;
@@ -140,14 +140,12 @@ export default function DuplicatesScreen() {
       );
       if (isStale()) return;
 
-      setGroups((finalGroups) => {
-        for (const g of finalGroups) {
-          for (const a of g.assets) {
-            if (a.id !== g.recommendedKeepId) selection.add(a.id);
-          }
+      for (const g of finalGroups) {
+        for (const a of g.assets) {
+          if (a.id !== g.recommendedKeepId) selection.add(a.id);
         }
-        return finalGroups;
-      });
+      }
+      setGroups(finalGroups);
       setSelectedToDelete(selection);
     } catch (err) {
       console.error("Duplicate scan failed:", err);
