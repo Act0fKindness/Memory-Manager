@@ -1,2 +1,2 @@
 - [Exact LSH matching](exact-lsh-matching.md) — preserve Hamming-threshold recall with non-empty bands, nearby-bucket probes, and broad-radius fallback.
-- [iOS paged media activation](ios-paged-media-activation.md) — derive active pages from drag-end and momentum-end offsets, never viewability-array order.
+- [iOS paged media activation](ios-paged-media-activation.md) — derive active pages continuously from scroll offset, not viewability order or momentum-only events.
