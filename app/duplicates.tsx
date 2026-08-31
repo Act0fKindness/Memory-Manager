@@ -275,6 +275,65 @@ export default function DuplicatesScreen() {
     [viewer, effectiveGroups]
   );
 
+  const handleDeleteFromViewer = useCallback(
+    async (asset: MediaAssetInfo) => {
+      if (!viewer) return;
+
+      const group = groups.find((g) => g.id === viewer.groupId);
+      if (!group || !group.assets.some((a) => a.id === asset.id)) return;
+
+      setDeleting(true);
+      const ok = await deleteAssets([asset.id]);
+      if (ok) {
+        const remaining = group.assets.filter((a) => a.id !== asset.id);
+        const groupSurvives = remaining.length >= 2;
+
+        setGroups((prev) =>
+          prev
+            .map((g) => {
+              if (g.id !== group.id) return g;
+              if (!groupSurvives) return null;
+              const recommendedKeepId = remaining.some((a) => a.id === g.recommendedKeepId)
+                ? g.recommendedKeepId
+                : remaining.reduce(
+                    (best, cur) => (cur.fileSize > best.fileSize ? cur : best),
+                    remaining[0]
+                  ).id;
+              return { ...g, assets: remaining, recommendedKeepId };
+            })
+            .filter((g): g is DuplicateGroup => g !== null)
+        );
+        setKeepOverrides((prev) => {
+          if (!(group.id in prev)) return prev;
+          if (groupSurvives && prev[group.id] !== asset.id) return prev;
+          const next = { ...prev };
+          delete next[group.id];
+          return next;
+        });
+        setSelectedToDelete((prev) => {
+          const next = new Set(prev);
+          next.delete(asset.id);
+          if (!groupSurvives) {
+            for (const remainingAsset of remaining) next.delete(remainingAsset.id);
+          }
+          return next;
+        });
+        setViewer(
+          groupSurvives
+            ? { groupId: group.id, index: Math.min(viewer.index, remaining.length - 1) }
+            : null
+        );
+        if (Platform.OS !== "web") {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+      } else {
+        Alert.alert("Error", "The photo could not be deleted.");
+      }
+      setDeleting(false);
+    },
+    [groups, viewer]
+  );
+
   const handleDeleteOthersInGroup = useCallback(
     (group: DuplicateGroup) => {
       const keepId = group.recommendedKeepId;
@@ -551,10 +610,12 @@ export default function DuplicatesScreen() {
 
       {viewer && viewerGroup && viewerGroup.assets.length > 0 && (
         <MediaViewer
+          key={`${viewerGroup.id}:${viewerGroup.assets.map((asset) => asset.id).join(",")}`}
           assets={viewerGroup.assets}
           initialIndex={Math.min(viewer.index, viewerGroup.assets.length - 1)}
           keepId={viewerGroup.recommendedKeepId}
           onSetKeep={(asset) => handleSetKeep(viewerGroup.id, asset.id)}
+          onDelete={handleDeleteFromViewer}
           onClose={() => setViewer(null)}
         />
       )}
