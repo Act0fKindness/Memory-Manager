@@ -31,6 +31,7 @@ import {
 } from "@/lib/imageHash";
 import DuplicateGroupCard from "@/components/DuplicateGroupCard";
 import MediaViewer from "@/components/MediaViewer";
+import { trackEvent } from "@/lib/analytics";
 
 export default function DuplicatesScreen() {
   const insets = useSafeAreaInsets();
@@ -170,6 +171,11 @@ export default function DuplicatesScreen() {
       }
       setGroups(finalGroups);
       setSelectedToDelete(selection);
+      trackEvent("duplicate_scan_completed", {
+        scanned_count: all.length,
+        group_count: finalGroups.length,
+        duplicate_item_count: finalGroups.reduce((count, group) => count + group.assets.length, 0),
+      });
     } catch (err) {
       console.error("Duplicate scan failed:", err);
     } finally {
@@ -253,6 +259,7 @@ export default function DuplicatesScreen() {
   }, []);
 
   const handleSetKeep = useCallback((groupId: string, assetId: string) => {
+    trackEvent("duplicate_keep_changed");
     setKeepOverrides((prev) => ({ ...prev, [groupId]: assetId }));
     setSelectedToDelete((prev) => {
       const group = groups.find((g) => g.id === groupId);
@@ -267,6 +274,7 @@ export default function DuplicatesScreen() {
   }, [groups]);
 
   const handleOpenViewer = useCallback((group: DuplicateGroup, index: number) => {
+    trackEvent("duplicate_viewer_opened", { group_size: group.assets.length });
     setViewer({ groupId: group.id, index });
   }, []);
 
@@ -285,6 +293,7 @@ export default function DuplicatesScreen() {
       setDeleting(true);
       const ok = await deleteAssets([asset.id]);
       if (ok) {
+        trackEvent("duplicate_delete_completed", { mode: "viewer", item_count: 1, outcome: "success" });
         const remaining = group.assets.filter((a) => a.id !== asset.id);
         const groupSurvives = remaining.length >= 2;
 
@@ -327,6 +336,7 @@ export default function DuplicatesScreen() {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
       } else {
+        trackEvent("duplicate_delete_completed", { mode: "viewer", item_count: 1, outcome: "failure" });
         Alert.alert("Error", "The photo could not be deleted.");
       }
       setDeleting(false);
@@ -357,6 +367,11 @@ export default function DuplicatesScreen() {
               setDeleting(true);
               const ok = await deleteAssets(idsToDelete);
               if (ok) {
+                trackEvent("duplicate_delete_completed", {
+                  mode: "group_duplicates",
+                  item_count: idsToDelete.length,
+                  outcome: "success",
+                });
                 setGroups((prev) => prev.filter((g) => g.id !== group.id));
                 setKeepOverrides((prev) => {
                   if (!(group.id in prev)) return prev;
@@ -373,6 +388,11 @@ export default function DuplicatesScreen() {
                   Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 }
               } else {
+                trackEvent("duplicate_delete_completed", {
+                  mode: "group_duplicates",
+                  item_count: idsToDelete.length,
+                  outcome: "failure",
+                });
                 Alert.alert("Error", "Some items could not be deleted.");
               }
               setDeleting(false);
@@ -402,6 +422,11 @@ export default function DuplicatesScreen() {
               setDeleting(true);
               const ok = await deleteAssets(idsToDelete);
               if (ok) {
+                trackEvent("duplicate_delete_completed", {
+                  mode: "group_all",
+                  item_count: idsToDelete.length,
+                  outcome: "success",
+                });
                 const idSet = new Set(idsToDelete);
                 setGroups((prev) => prev.filter((g) => g.id !== group.id));
                 setKeepOverrides((prev) => {
@@ -419,6 +444,11 @@ export default function DuplicatesScreen() {
                   Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 }
               } else {
+                trackEvent("duplicate_delete_completed", {
+                  mode: "group_all",
+                  item_count: idsToDelete.length,
+                  outcome: "failure",
+                });
                 Alert.alert("Error", "Some items could not be deleted.");
               }
               setDeleting(false);
@@ -445,6 +475,11 @@ export default function DuplicatesScreen() {
             setDeleting(true);
             const ok = await deleteAssets(ids);
             if (ok) {
+              trackEvent("duplicate_delete_completed", {
+                mode: "selected",
+                item_count: ids.length,
+                outcome: "success",
+              });
               const idSet = new Set(ids);
               const nextGroups = groups
                 .map((g) => {
@@ -472,6 +507,11 @@ export default function DuplicatesScreen() {
                 Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
               }
             } else {
+              trackEvent("duplicate_delete_completed", {
+                mode: "selected",
+                item_count: ids.length,
+                outcome: "failure",
+              });
               Alert.alert("Error", "Some items could not be deleted.");
             }
             setDeleting(false);

@@ -13,6 +13,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
 import { apiRequest } from "@/lib/query-client";
+import { trackEvent } from "@/lib/analytics";
 
 type FeedbackCategory = "issue" | "feedback";
 
@@ -54,9 +55,11 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
       });
       setSubmitted(true);
       setMessage("");
+       trackEvent("feedback_submitted", { category, outcome: "success" });
     } catch {
       setSubmitError("Your response could not be sent. Please check your connection and try again.");
       setSubmitting(false);
+       trackEvent("feedback_submitted", { category, outcome: "failure" });
     }
   };
 

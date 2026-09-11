@@ -39,6 +39,7 @@ import MediaViewer from "@/components/MediaViewer";
 import PermissionScreen from "@/components/PermissionScreen";
 import CompressSheet from "@/components/CompressSheet";
 import FeedbackModal from "@/components/FeedbackModal";
+import { trackEvent } from "@/lib/analytics";
 
 const NUM_COLUMNS = 3;
 
@@ -183,6 +184,8 @@ function NativeGalleryScreen() {
         let cursor: string | undefined = undefined;
         let hasMore = true;
         let isFirst = true;
+        let loadedPhotoCount = 0;
+        let loadedVideoCount = 0;
 
         while (hasMore) {
           const page = await fetchMediaPage("all", cursor, 200);
@@ -199,6 +202,8 @@ function NativeGalleryScreen() {
             modificationTime: a.modificationTime,
             fileSize: estimateFileSize(a),
           }));
+          loadedPhotoCount += assetsWithEstimates.filter((a) => a.mediaType === "photo").length;
+          loadedVideoCount += assetsWithEstimates.filter((a) => a.mediaType === "video").length;
 
           if (isFirst) {
             setAssets(assetsWithEstimates);
@@ -222,6 +227,11 @@ function NativeGalleryScreen() {
             });
           }
         }
+        trackEvent("media_library_loaded", {
+          item_count: loadedPhotoCount + loadedVideoCount,
+          photo_count: loadedPhotoCount,
+          video_count: loadedVideoCount,
+        });
       } catch (err) {
         console.error("Failed to load assets:", err);
       } finally {
@@ -247,6 +257,10 @@ function NativeGalleryScreen() {
 
   const handlePermissionGranted = useCallback(async () => {
     const result = await requestPermission();
+    trackEvent("media_permission_result", {
+      granted: Boolean(result?.granted),
+      can_ask_again: Boolean(result?.canAskAgain),
+    });
     if (result?.granted && !loadedRef.current) {
       loadedRef.current = true;
       loadAllAssets();
@@ -277,6 +291,7 @@ function NativeGalleryScreen() {
         });
       } else {
         const idx = filteredAssets.findIndex((a) => a.id === asset.id);
+        trackEvent("media_viewer_opened", { media_type: asset.mediaType });
         setViewingIndex(idx >= 0 ? idx : 0);
       }
     },
@@ -284,6 +299,7 @@ function NativeGalleryScreen() {
   );
 
   const handleLongPress = useCallback((asset: MediaAssetInfo) => {
+    trackEvent("selection_started", { source: "long_press", media_type: asset.mediaType });
     setSelectMode(true);
     setSelectedIds(new Set([asset.id]));
   }, []);
@@ -298,6 +314,10 @@ function NativeGalleryScreen() {
     } else {
       setSelectedIds(new Set(allIds));
     }
+    trackEvent("selection_all_toggled", {
+      selected: !allSelected,
+      item_count: allIds.length,
+    });
   }, [filteredAssets, selectedIds]);
 
   const handleCancelSelection = useCallback(() => {
@@ -325,6 +345,10 @@ function NativeGalleryScreen() {
             const success = await deleteAssets(ids);
 
             if (success) {
+              trackEvent("media_delete_completed", {
+                item_count: ids.length,
+                outcome: "success",
+              });
               setAssets((prev) =>
                 prev.filter((a) => !selectedIds.has(a.id))
               );
@@ -335,6 +359,10 @@ function NativeGalleryScreen() {
                 );
               }
             } else {
+              trackEvent("media_delete_completed", {
+                item_count: ids.length,
+                outcome: "failure",
+              });
               Alert.alert(
                 "Error",
                 "Some items could not be deleted. They may have already been removed."
@@ -352,6 +380,7 @@ function NativeGalleryScreen() {
 
   const handleFilterChange = useCallback(
     (newFilter: MediaFilter) => {
+      trackEvent("filter_changed", { filter: newFilter });
       setFilter(newFilter);
       if (selectMode) {
         setSelectMode(false);
@@ -362,6 +391,7 @@ function NativeGalleryScreen() {
   );
 
   const handleSortChange = useCallback((newSort: SortOption) => {
+    trackEvent("sort_changed", { sort: newSort });
     setSortBy(newSort);
   }, []);
 
@@ -405,9 +435,21 @@ function NativeGalleryScreen() {
           "Photo compressed",
           `Saved ${formatFileSize(result.bytesSaved)} (${formatFileSize(result.originalFileSize)} → ${formatFileSize(result.newFileSize)})`
         );
+        trackEvent("photo_compression_completed", {
+          mode: "single",
+          preset,
+          success_count: 1,
+          bytes_saved: result.bytesSaved,
+        });
       } catch (err) {
         setCompressingProgress(null);
         console.error("Compression failed:", err);
+        trackEvent("photo_compression_completed", {
+          mode: "single",
+          preset,
+          success_count: 0,
+          bytes_saved: 0,
+        });
         Alert.alert("Compression failed", "Could not compress this photo. It may be in an unsupported format.");
       }
     },
@@ -499,6 +541,14 @@ function NativeGalleryScreen() {
           `Compressed ${successCount} photo${successCount !== 1 ? "s" : ""}${failCount > 0 ? ` (${failCount} failed)` : ""}. Saved ${formatFileSize(totalSaved)} of storage.`
         );
       }
+      trackEvent("photo_compression_completed", {
+        mode: "bulk",
+        preset,
+        item_count: photosToCompress.length,
+        success_count: successCount,
+        failed_count: failCount,
+        bytes_saved: totalSaved,
+      });
     },
     [assets, selectedIds, replaceAssetInList]
   );
@@ -668,7 +718,10 @@ function NativeGalleryScreen() {
           activeFilter={filter}
           activeSort={sortBy}
           onToggle={() => setControlsExpanded((current) => !current)}
-          onOpenFeedback={() => setShowFeedbackModal(true)}
+            onOpenFeedback={() => {
+              trackEvent("feedback_opened");
+              setShowFeedbackModal(true);
+            }}
           onFilterChange={handleFilterChange}
           onSortChange={handleSortChange}
         />
