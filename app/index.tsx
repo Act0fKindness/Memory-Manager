@@ -437,7 +437,7 @@ function NativeGalleryScreen() {
         );
         trackEvent("photo_compression_completed", {
           mode: "single",
-          preset,
+          preset: preset.key,
           success_count: 1,
           bytes_saved: result.bytesSaved,
         });
@@ -446,7 +446,7 @@ function NativeGalleryScreen() {
         console.error("Compression failed:", err);
         trackEvent("photo_compression_completed", {
           mode: "single",
-          preset,
+          preset: preset.key,
           success_count: 0,
           bytes_saved: 0,
         });
@@ -543,7 +543,7 @@ function NativeGalleryScreen() {
       }
       trackEvent("photo_compression_completed", {
         mode: "bulk",
-        preset,
+        preset: preset.key,
         item_count: photosToCompress.length,
         success_count: successCount,
         failed_count: failCount,
