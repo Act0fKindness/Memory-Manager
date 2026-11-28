@@ -76,10 +76,17 @@ export default function DuplicatesScreen() {
     try {
       let cursor: string | undefined;
       let hasMore = true;
+      const seenCursors = new Set<string>();
       let total = 0;
       const all: MediaAssetInfo[] = [];
 
       while (hasMore) {
+        if (cursor && seenCursors.has(cursor)) {
+          console.warn("Media library pagination repeated a cursor; stopping the duplicate scan.");
+          break;
+        }
+        if (cursor) seenCursors.add(cursor);
+
         const page = await fetchMediaPage("photo", cursor, 500);
         if (isStale()) return;
         for (const a of page.assets) {
@@ -96,8 +103,13 @@ export default function DuplicatesScreen() {
             fileSize: estimateFileSize(a),
           });
         }
-        cursor = page.endCursor;
-        hasMore = page.hasNextPage;
+        const nextCursor = page.endCursor || undefined;
+        const cursorAdvanced = nextCursor !== undefined && nextCursor !== cursor;
+        cursor = nextCursor;
+        hasMore = page.hasNextPage && page.assets.length > 0 && cursorAdvanced;
+        if (page.hasNextPage && !hasMore) {
+          console.warn("Media library pagination did not advance; stopping the duplicate scan.");
+        }
         if (page.totalCount > 0) total = page.totalCount;
         setScanTotal(total);
         setScanCount(all.length);
