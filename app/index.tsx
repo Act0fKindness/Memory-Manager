@@ -183,11 +183,18 @@ function NativeGalleryScreen() {
       try {
         let cursor: string | undefined = undefined;
         let hasMore = true;
+        const seenCursors = new Set<string>();
         let isFirst = true;
         let loadedPhotoCount = 0;
         let loadedVideoCount = 0;
 
         while (hasMore) {
+          if (cursor && seenCursors.has(cursor)) {
+            console.warn("Media library pagination repeated a cursor; stopping the scan.");
+            break;
+          }
+          if (cursor) seenCursors.add(cursor);
+
           const page = await fetchMediaPage("all", cursor, 200);
 
           const assetsWithEstimates: MediaAssetInfo[] = page.assets.map((a) => ({
@@ -218,8 +225,14 @@ function NativeGalleryScreen() {
             });
           }
 
-          cursor = page.endCursor;
-          hasMore = page.hasNextPage;
+          const nextCursor = page.endCursor || undefined;
+          const cursorAdvanced = nextCursor !== undefined && nextCursor !== cursor;
+          cursor = nextCursor;
+          hasMore = page.hasNextPage && page.assets.length > 0 && cursorAdvanced;
+
+          if (page.hasNextPage && !hasMore) {
+            console.warn("Media library pagination did not advance; stopping the scan.");
+          }
 
           if (hasMore) {
             await new Promise<void>((resolve) => {
