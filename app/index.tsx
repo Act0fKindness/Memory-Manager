@@ -14,6 +14,8 @@ import {
   Platform,
 } from "react-native";
 import * as MediaLibrary from "expo-media-library";
+import { GestureDetector } from "react-native-gesture-handler";
+import { useGalleryDrag } from "@/hooks/useGalleryDrag";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -45,6 +47,7 @@ import { nextGalleryPage, readGalleryCounts } from "@/lib/gallery-pagination";
 import { DiagnosticReport } from "@/components/DiagnosticReport";
 
 const NUM_COLUMNS = 3;
+const TILE_INSET = 1;
 const GALLERY_PAGE_SIZE = 90;
 
 function galleryRequest() {
@@ -162,7 +165,9 @@ function NativeGalleryScreen() {
 
   const requestRef = useRef(galleryRequest());
 
-  const itemSize = (width - 2 * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
+  const stride = width / NUM_COLUMNS;
+  const itemSize = stride - TILE_INSET * 2;
+  const bottomOverlay = selectionBarHeight || 120 + Math.max(insets.bottom, 12);
 
   const totalSize = useMemo(
     () => assets.reduce((sum, a) => sum + a.fileSize, 0),
@@ -176,7 +181,7 @@ function NativeGalleryScreen() {
     [assets, selectedIds]
   );
 
-  const filteredAssets = useMemo(() => {
+  const sortedAssets = useMemo(() => {
     let result = assets;
     if (filter !== "all") {
       result = result.filter((a) =>
@@ -185,6 +190,18 @@ function NativeGalleryScreen() {
     }
     return sortAssets(result, sortBy);
   }, [assets, filter, sortBy]);
+
+  const addDragSelection = useCallback((ids: string[]) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      for (const id of ids) next.add(id);
+      return next.size > previous.size ? next : previous;
+    });
+  }, []);
+  const drag = useGalleryDrag({ enabled: selectMode, items: sortedAssets, columns: NUM_COLUMNS,
+    stride, inset: TILE_INSET, bottomOverlay, addSelection: addDragSelection });
+  const filteredAssets = drag.items;
+
 
   const loadAssets = useCallback(async (first: boolean, targetFilter: MediaFilter) => {
     const request = requestRef.current;
@@ -622,13 +639,13 @@ function NativeGalleryScreen() {
 
   const keyExtractor = (item: MediaAssetInfo) => item.id;
 
-  const ListHeader = () => (
-    <View>
+  const listHeader = (
+    <View onLayout={({ nativeEvent }) => { drag.headerHeight.current = nativeEvent.layout.height; }}>
       {selectMode && (
         <View style={styles.selectModeHeader}>
           <Ionicons name="checkmark-circle" size={16} color={Colors.primary} />
           <Text style={styles.selectModeText}>
-            Tap items to select them
+            Tap to select, or hold and drag across items
           </Text>
         </View>
       )}
@@ -703,8 +720,18 @@ function NativeGalleryScreen() {
         </View>
       )}
 
+      <GestureDetector gesture={drag.selectDrag}>
+      <View collapsable={false} style={styles.galleryViewport} onLayout={({ nativeEvent }) => {
+        drag.viewport.current = nativeEvent.layout.height;
+      }}>
+      <GestureDetector gesture={drag.nativeScroll}>
       <FlatList
+        ref={drag.list}
         key={filter}
+        onScroll={({ nativeEvent }) => { drag.scrollY.current = nativeEvent.contentOffset.y; }}
+        scrollEventThrottle={16}
+        onContentSizeChange={(_, height) => { drag.contentHeight.current = height; }}
+        contentInsetAdjustmentBehavior="never"
         data={filteredAssets}
         extraData={visibleIds}
         viewabilityConfig={viewabilityConfig}
@@ -712,14 +739,14 @@ function NativeGalleryScreen() {
         renderItem={renderItem}
         keyExtractor={keyExtractor}
         numColumns={NUM_COLUMNS}
-        ListHeaderComponent={ListHeader}
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={ListEmpty}
         contentContainerStyle={[
           styles.listContent,
           {
             paddingBottom:
               selectMode
-                ? (selectionBarHeight || 120 + Math.max(insets.bottom, 12)) + 12
+                ? bottomOverlay + 12
                 : (controlsExpanded ? EXPANDED_DRAWER_HEIGHT : COLLAPSED_DRAWER_HEIGHT) + Math.max(insets.bottom, 12),
           },
         ]}
@@ -779,6 +806,9 @@ function NativeGalleryScreen() {
         maxToRenderPerBatch={12}
         windowSize={5}
       />
+      </GestureDetector>
+      </View>
+      </GestureDetector>
 
       <DiagnosticReport visible={showDiagnostics} onClose={() => setShowDiagnostics(false)} event="gallery_load_failed" />
 
@@ -933,6 +963,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: Colors.primary,
   },
+  galleryViewport: { flex: 1 },
   listContent: {
     flexGrow: 1,
   },

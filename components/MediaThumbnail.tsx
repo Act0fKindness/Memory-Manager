@@ -47,7 +47,7 @@ export default function MediaThumbnail({
   return (
     <Pressable
       onPress={handlePress}
-      onLongPress={handleLongPress}
+      onLongPress={selectMode ? undefined : handleLongPress}
       style={({ pressed }) => [
         styles.container,
         { width: size, height: size },
