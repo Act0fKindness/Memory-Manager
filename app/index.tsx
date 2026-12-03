@@ -134,6 +134,7 @@ function NativeGalleryScreen() {
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [sortBy, setSortBy] = useState<SortOption>("newest");
   const [selectMode, setSelectMode] = useState(false);
+  const [selectionBarHeight, setSelectionBarHeight] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [initialLoaded, setInitialLoaded] = useState(false);
@@ -627,7 +628,7 @@ function NativeGalleryScreen() {
         <View style={styles.selectModeHeader}>
           <Ionicons name="checkmark-circle" size={16} color={Colors.primary} />
           <Text style={styles.selectModeText}>
-            Tap items to select them for deletion
+            Tap items to select them
           </Text>
         </View>
       )}
@@ -718,7 +719,7 @@ function NativeGalleryScreen() {
           {
             paddingBottom:
               selectMode
-                ? 120 + Math.max(insets.bottom, 16)
+                ? (selectionBarHeight || 120 + Math.max(insets.bottom, 12)) + 12
                 : (controlsExpanded ? EXPANDED_DRAWER_HEIGHT : COLLAPSED_DRAWER_HEIGHT) + Math.max(insets.bottom, 12),
           },
         ]}
@@ -808,6 +809,7 @@ function NativeGalleryScreen() {
 
       {selectMode && (
         <SelectionBar
+          onLayout={({ nativeEvent }) => setSelectionBarHeight(nativeEvent.layout.height)}
           selectedCount={selectedIds.size}
           totalSize={selectedSize}
           selectedPhotoCount={selectedPhotoCount}
