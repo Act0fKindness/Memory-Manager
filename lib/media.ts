@@ -1,7 +1,6 @@
 import * as MediaLibrary from "expo-media-library";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as FileSystem from "expo-file-system/legacy";
-import { Platform } from "react-native";
 
 export type CompressionQuality = "high" | "medium" | "low";
 

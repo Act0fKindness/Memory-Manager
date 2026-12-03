@@ -6,10 +6,11 @@ import Colors from "@/constants/colors";
 import { formatFileSize, MediaFilter } from "@/lib/media";
 
 interface StorageSummaryProps {
-  totalItems: number;
+  totalItems: number | null;
+  loadedItems: number;
   totalSize: number;
-  photoCount: number;
-  videoCount: number;
+  photoCount: number | null;
+  videoCount: number | null;
   activeFilter: MediaFilter;
   onFilterChange: (filter: MediaFilter) => void;
 }
@@ -22,13 +23,14 @@ const filterItems: { key: MediaFilter; label: string; icon: keyof typeof Ionicon
 
 export default function StorageSummary({
   totalItems,
+  loadedItems,
   totalSize,
   photoCount,
   videoCount,
   activeFilter,
   onFilterChange,
 }: StorageSummaryProps) {
-  const counts: Record<MediaFilter, number> = {
+  const counts: Record<MediaFilter, number | null> = {
     all: totalItems,
     photo: photoCount,
     video: videoCount,
@@ -38,10 +40,10 @@ export default function StorageSummary({
     <View style={styles.container}>
       <View style={styles.mainStat}>
         <Text style={styles.totalSize}>
-          {totalSize > 0 ? formatFileSize(totalSize) : "Calculating..."}
+          {totalSize > 0 ? formatFileSize(totalSize) : "—"}
         </Text>
         <Text style={styles.totalLabel}>
-          {totalSize > 0 ? "total storage used" : "computing file sizes"}
+          {loadedItems ? `estimated size of ${loadedItems.toLocaleString()} loaded items` : "no loaded items to estimate"}
         </Text>
       </View>
 
@@ -65,7 +67,7 @@ export default function StorageSummary({
                   <Ionicons name={item.icon} size={16} color={isActive ? Colors.white : item.activeColor} />
                 </View>
                 <Text style={[styles.statValue, isActive && styles.statValueActive]}>
-                  {counts[item.key]}
+                  {counts[item.key]?.toLocaleString() ?? "—"}
                 </Text>
                 <Text style={[styles.statLabel, isActive && styles.statLabelActive]}>
                   {item.label}

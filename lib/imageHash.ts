@@ -1,5 +1,6 @@
 import * as ImageManipulator from "expo-image-manipulator";
 import * as MediaLibrary from "expo-media-library";
+import * as FileSystem from "expo-file-system/legacy";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const UPNG = require("upng-js");
@@ -13,6 +14,8 @@ export const PHASH_THRESHOLD = 10;
 
 const CACHE_KEY = "phash:v1:cache";
 const CACHE_VERSION = 1;
+const MAX_CACHE_ENTRIES = 2_000;
+const MAX_CACHE_INPUT_LENGTH = 600_000;
 
 interface CacheEntry {
   h: string;
@@ -30,9 +33,10 @@ export async function loadHashCache(): Promise<HashCache> {
   if (cacheMemory) return cacheMemory;
   try {
     const raw = await AsyncStorage.getItem(CACHE_KEY);
-    if (raw) {
+    if (raw && raw.length <= MAX_CACHE_INPUT_LENGTH) {
       const parsed = JSON.parse(raw) as HashCache;
-      cacheMemory = parsed && typeof parsed === "object" ? parsed : {};
+      cacheMemory = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      trimHashCache(cacheMemory);
     } else {
       cacheMemory = {};
     }
@@ -42,8 +46,18 @@ export async function loadHashCache(): Promise<HashCache> {
   return cacheMemory;
 }
 
+function trimHashCache(cache: HashCache): void {
+  const ids = Object.keys(cache);
+  for (const id of ids.slice(0, Math.max(0, ids.length - MAX_CACHE_ENTRIES))) {
+    delete cache[id];
+    cacheDirty = true;
+  }
+}
+
 export async function persistHashCache(): Promise<void> {
-  if (!cacheDirty || !cacheMemory) return;
+  if (!cacheMemory) return;
+  trimHashCache(cacheMemory);
+  if (!cacheDirty) return;
   try {
     await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(cacheMemory));
     cacheDirty = false;
@@ -113,16 +127,17 @@ export function hammingDistance(a: ImageHash, b: ImageHash): number {
   return d;
 }
 
-async function resolveLocalUri(assetId: string, fallbackUri: string): Promise<string> {
+async function resolveLocalUri(assetId: string, fallbackUri: string): Promise<string | null> {
+  const usableUri = (uri: string | undefined) => uri && !uri.startsWith("ph://") ? uri : null;
   try {
     const info = await MediaLibrary.getAssetInfoAsync(assetId, {
-      // Duplicate detection needs readable image bytes. iCloud-backed photos
-      // often only expose a ph:// URI until MediaLibrary downloads them.
-      shouldDownloadFromNetwork: true,
+      // A bulk scan should not pull originals from iCloud. Missing image
+      // content is reported as unchecked to the user.
+      shouldDownloadFromNetwork: false,
     });
-    return (info as any).localUri || (info as any).uri || fallbackUri;
+    return usableUri(info.localUri) ?? usableUri(info.uri) ?? usableUri(fallbackUri);
   } catch {
-    return fallbackUri;
+    return usableUri(fallbackUri);
   }
 }
 
@@ -130,8 +145,10 @@ export async function computeImageHash(
   assetId: string,
   uri: string,
 ): Promise<ImageHash | null> {
+  let outputUri: string | undefined;
   try {
     const sourceUri = await resolveLocalUri(assetId, uri);
+    if (!sourceUri) return null;
     const result = await ImageManipulator.manipulateAsync(
       sourceUri,
       [{ resize: { width: HASH_WIDTH, height: HASH_HEIGHT } }],
@@ -141,6 +158,15 @@ export async function computeImageHash(
         format: ImageManipulator.SaveFormat.PNG,
       },
     );
+    const cacheDir = FileSystem.cacheDirectory;
+    if (
+      cacheDir &&
+      result.uri !== sourceUri &&
+      result.uri.startsWith(`${cacheDir}ImageManipulator/`) &&
+      result.uri.endsWith(".png")
+    ) {
+      outputUri = result.uri;
+    }
     if (!result.base64) return null;
 
     const bytes = base64ToUint8Array(result.base64);
@@ -174,12 +200,15 @@ export async function computeImageHash(
       out[y] = byte;
     }
     return bytesToHex(out);
-  } catch (error) {
+  } catch {
     if (fingerprintWarningCount < 3) {
-      console.warn("Could not fingerprint photo", assetId, error);
+      console.warn("Could not fingerprint photo");
       fingerprintWarningCount++;
     }
     return null;
+  } finally {
+    // Only remove this call's newly generated cache file, never an original.
+    if (outputUri) await FileSystem.deleteAsync(outputUri, { idempotent: true }).catch(() => {});
   }
 }
 
@@ -215,6 +244,7 @@ export async function computeHashesForAssets(
       fromCache++;
     } else {
       const hash = await computeImageHash(a.id, a.uri);
+      if (abortSignal?.aborted) break;
       if (hash) {
         hashes.set(a.id, hash);
         cache[a.id] = { h: hash, m: a.modificationTime, v: CACHE_VERSION };

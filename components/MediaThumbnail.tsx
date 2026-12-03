@@ -1,4 +1,4 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useState } from "react";
 import { View, StyleSheet, Pressable, Text, Platform } from "react-native";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
@@ -13,6 +13,7 @@ interface MediaThumbnailProps {
   onPress: (asset: MediaAssetInfo) => void;
   onLongPress: (asset: MediaAssetInfo) => void;
   size: number;
+  loadPreview?: boolean;
 }
 
 export default function MediaThumbnail({
@@ -22,7 +23,9 @@ export default function MediaThumbnail({
   onPress,
   onLongPress,
   size,
+  loadPreview = true,
 }: MediaThumbnailProps) {
+  const [failedUri, setFailedUri] = useState<string | null>(null);
   const handlePress = useCallback(() => {
     if (selectMode) {
       if (Platform.OS !== "web") {
@@ -52,12 +55,32 @@ export default function MediaThumbnail({
       ]}
       testID={`media-thumbnail-${asset.id}`}
     >
-      <Image
-        source={{ uri: asset.uri }}
-        style={styles.image}
-        contentFit="cover"
-        recyclingKey={asset.id}
-      />
+      {!loadPreview ? (
+        <View style={styles.thumbnailPlaceholder} pointerEvents="none">
+          <Ionicons name={isVideo ? "videocam-outline" : "image-outline"} size={20} color={Colors.textMuted} />
+        </View>
+      ) : failedUri === asset.uri || !asset.uri ? (
+        <View style={styles.previewUnavailable}>
+          <Ionicons name={isVideo ? "videocam-outline" : "image-outline"} size={24} color={Colors.textMuted} />
+          <Text style={styles.previewUnavailableText}>Preview unavailable</Text>
+        </View>
+      ) : (
+        <>
+          <View style={styles.thumbnailPlaceholder} pointerEvents="none">
+            <Ionicons name={isVideo ? "videocam-outline" : "image-outline"} size={20} color={Colors.textMuted} />
+          </View>
+        <Image
+          source={asset.uri}
+          style={styles.image}
+          contentFit="cover"
+          cachePolicy="disk"
+          allowDownscaling
+          enforceEarlyResizing
+          recyclingKey={asset.id}
+          onError={() => setFailedUri(asset.uri)}
+        />
+        </>
+      )}
 
       {isVideo && (
         <View style={styles.videoBadge}>
@@ -95,6 +118,9 @@ export default function MediaThumbnail({
 }
 
 const styles = StyleSheet.create({
+  thumbnailPlaceholder: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },
+  previewUnavailable: { flex: 1, justifyContent: "center", alignItems: "center", padding: 4 },
+  previewUnavailableText: { color: Colors.textMuted, fontSize: 10, textAlign: "center" },
   container: {
     margin: 1,
     borderRadius: 4,

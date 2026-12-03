@@ -1,5 +1,5 @@
 import React from "react";
-import { View, StyleSheet, Text, Pressable, Platform, ScrollView } from "react-native";
+import { View, StyleSheet, Text, Pressable, Platform, FlatList } from "react-native";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -61,29 +61,29 @@ export default function DuplicateGroupCard({
         </Text>
       </View>
 
-      <ScrollView
+      <FlatList
         horizontal
+        data={group.assets}
+        extraData={selectedToDelete}
+        keyExtractor={(asset) => asset.id}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.thumbsRow}
-      >
-        {group.assets.map((asset, index) => {
-          const isKeep = asset.id === group.recommendedKeepId;
-          const willDelete = selectedToDelete.has(asset.id);
-          return (
-            <DuplicateThumb
-              key={asset.id}
-              asset={asset}
-              isKeep={isKeep}
-              willDelete={willDelete}
-              selectMode={selectMode}
-              onTap={() =>
-                selectMode ? onToggleAsset(asset.id) : onOpenViewer(group, index)
-              }
-              onLongPress={() => onSetKeep(group.id, asset.id)}
-            />
-          );
-        })}
-      </ScrollView>
+        initialNumToRender={5}
+        maxToRenderPerBatch={5}
+        windowSize={3}
+        renderItem={({ item: asset, index }) => (
+          <DuplicateThumb
+            asset={asset}
+            isKeep={asset.id === group.recommendedKeepId}
+            willDelete={selectedToDelete.has(asset.id)}
+            selectMode={selectMode}
+            onTap={() =>
+              selectMode ? onToggleAsset(asset.id) : onOpenViewer(group, index)
+            }
+            onLongPress={() => onSetKeep(group.id, asset.id)}
+          />
+        )}
+      />
 
       <Text style={styles.hint}>
         {selectMode
