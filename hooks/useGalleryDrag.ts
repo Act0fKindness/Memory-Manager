@@ -25,7 +25,7 @@ export function useGalleryDrag(options: Options) {
   const raf = useRef<number | null>(null);
   const active = useRef<ActiveDrag | null>(null);
   const [frozen, setFrozen] = useState<{ items: MediaAssetInfo[]; ids: Set<string> } | null>(null);
-  // Size-based sorting can reorder results when another page arrives. Keep existing
+  // Explicit sorting or media edits can change the grid. Keep existing
   // positions fixed until the finger lifts, and append any newly loaded tiles.
   const items = useMemo(() => {
     if (!frozen) return options.items;

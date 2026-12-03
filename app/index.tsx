@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useMemo } from "react";
+import React, { useState, useCallback, useRef, useMemo, useLayoutEffect } from "react";
 import {
   View,
   StyleSheet,
@@ -8,7 +8,6 @@ import {
   Alert,
   ActivityIndicator,
   AppState,
-  type ViewToken,
   RefreshControl,
   useWindowDimensions,
   Platform,
@@ -18,6 +17,7 @@ import { GestureDetector } from "react-native-gesture-handler";
 import { useGalleryDrag } from "@/hooks/useGalleryDrag";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import { useReducedMotion } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import {
@@ -44,11 +44,14 @@ import CompressSheet from "@/components/CompressSheet";
 import FeedbackModal from "@/components/FeedbackModal";
 import { trackEvent } from "@/lib/analytics";
 import { nextGalleryPage, readGalleryCounts } from "@/lib/gallery-pagination";
+import { appendGalleryPage, galleryRowLayout } from "@/lib/gallery-layout";
 import { DiagnosticReport } from "@/components/DiagnosticReport";
 
 const NUM_COLUMNS = 3;
 const TILE_INSET = 1;
 const GALLERY_PAGE_SIZE = 90;
+
+const galleryKey = (asset: MediaAssetInfo) => asset.id;
 
 function galleryRequest() {
   return { pending: false, cursor: undefined as string | undefined, seenCursors: new Set<string>(), seenIds: new Set<string>() };
@@ -128,14 +131,12 @@ function NativeGalleryScreen() {
   const [totalCount, setTotalCount] = useState(0);
   const [libraryCounts, setLibraryCounts] = useState<{ photo: number | null; video: number | null }>({ photo: null, video: null });
   const [countRevision, setCountRevision] = useState(0);
-  const [visibleIds, setVisibleIds] = useState<Set<string>>(() => new Set());
-  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<MediaAssetInfo>[] }) => {
-    const next = new Set(viewableItems.filter((entry) => entry.isViewable).map((entry) => entry.item.id));
-    setVisibleIds((current) => current.size === next.size && Array.from(next).every((id) => current.has(id)) ? current : next);
-  }).current;
-  const viewabilityConfig = useRef({ minimumViewTime: 100, itemVisiblePercentThreshold: 20 }).current;
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [sortBy, setSortBy] = useState<SortOption>("newest");
+  const sortRef = useRef<SortOption>("newest");
+  const oldestFirst = sortBy === "oldest";
+  const reduceMotion = useReducedMotion();
+  const [listHeaderHeight, setListHeaderHeight] = useState(0);
   const [selectMode, setSelectMode] = useState(false);
   const [selectionBarHeight, setSelectionBarHeight] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -181,16 +182,6 @@ function NativeGalleryScreen() {
     [assets, selectedIds]
   );
 
-  const sortedAssets = useMemo(() => {
-    let result = assets;
-    if (filter !== "all") {
-      result = result.filter((a) =>
-        filter === "photo" ? a.mediaType === "photo" : a.mediaType === "video"
-      );
-    }
-    return sortAssets(result, sortBy);
-  }, [assets, filter, sortBy]);
-
   const addDragSelection = useCallback((ids: string[]) => {
     setSelectedIds((previous) => {
       const next = new Set(previous);
@@ -198,9 +189,16 @@ function NativeGalleryScreen() {
       return next.size > previous.size ? next : previous;
     });
   }, []);
-  const drag = useGalleryDrag({ enabled: selectMode, items: sortedAssets, columns: NUM_COLUMNS,
+  const drag = useGalleryDrag({ enabled: selectMode, items: assets, columns: NUM_COLUMNS,
     stride, inset: TILE_INSET, bottomOverlay, addSelection: addDragSelection });
   const filteredAssets = drag.items;
+  const displayedAssets = useRef(filteredAssets);
+  useLayoutEffect(() => { displayedAssets.current = filteredAssets; }, [filteredAssets]);
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<MediaAssetInfo> | null | undefined, row: number) =>
+      galleryRowLayout(row, stride, listHeaderHeight),
+    [stride, listHeaderHeight],
+  );
 
 
   const loadAssets = useCallback(async (first: boolean, targetFilter: MediaFilter) => {
@@ -212,7 +210,7 @@ function NativeGalleryScreen() {
     setLoadIssue(null);
 
     try {
-      const page = await fetchMediaPage(targetFilter, after, GALLERY_PAGE_SIZE);
+      const page = await fetchMediaPage(targetFilter, after, GALLERY_PAGE_SIZE, oldestFirst);
       if (requestRef.current !== request) return;
       if (first) {
         request.seenIds.clear();
@@ -234,7 +232,8 @@ function NativeGalleryScreen() {
       request.cursor = next.cursor;
       setCanLoadMore(Boolean(next.cursor));
       setLoadIssue(next.stalled ? "stalled" : null);
-      setAssets((current) => first ? items : [...current, ...items]);
+      const pageSort = sortRef.current;
+      setAssets((current) => appendGalleryPage(first ? [] : current, items, pageSort));
       setTotalCount(page.totalCount);
       setInitialLoaded(true);
       if (first) trackEvent("media_library_first_page_loaded", {
@@ -251,7 +250,7 @@ function NativeGalleryScreen() {
         setRefreshing(false);
       }
     }
-  }, []);
+  }, [oldestFirst]);
 
   React.useEffect(() => {
     if (Platform.OS !== "ios") return;
@@ -292,7 +291,6 @@ function NativeGalleryScreen() {
   React.useEffect(() => {
     requestRef.current = galleryRequest();
     setAssets([]);
-    setVisibleIds(new Set());
     setTotalCount(0);
     setCanLoadMore(false);
     setInitialLoaded(false);
@@ -340,12 +338,12 @@ function NativeGalleryScreen() {
           return next;
         });
       } else {
-        const idx = filteredAssets.findIndex((a) => a.id === asset.id);
+        const idx = displayedAssets.current.findIndex((a) => a.id === asset.id);
         trackEvent("media_viewer_opened", { media_type: asset.mediaType });
         setViewingIndex(idx >= 0 ? idx : 0);
       }
     },
-    [selectMode, filteredAssets]
+    [selectMode]
   );
 
   const handleLongPress = useCallback((asset: MediaAssetInfo) => {
@@ -442,8 +440,12 @@ function NativeGalleryScreen() {
 
   const handleSortChange = useCallback((newSort: SortOption) => {
     trackEvent("sort_changed", { sort: newSort });
+    const directionChanged = (newSort === "oldest") !== (sortRef.current === "oldest");
+    sortRef.current = newSort;
     setSortBy(newSort);
-  }, []);
+    drag.list.current?.scrollToOffset({ offset: 0, animated: false });
+    if (!directionChanged) setAssets((current) => sortAssets(current, newSort));
+  }, [drag.list]);
 
   const replaceAssetInList = useCallback(
     (oldId: string, newAsset: MediaAssetInfo) => {
@@ -603,6 +605,18 @@ function NativeGalleryScreen() {
     [assets, selectedIds, replaceAssetInList]
   );
 
+  const renderItem = useCallback(({ item }: { item: MediaAssetInfo }) => (
+    <MediaThumbnail
+      asset={item}
+      isSelected={selectedIds.has(item.id)}
+      selectMode={selectMode}
+      onPress={handleThumbnailPress}
+      onLongPress={handleLongPress}
+      size={itemSize}
+      reduceMotion={reduceMotion}
+    />
+  ), [selectedIds, selectMode, handleThumbnailPress, handleLongPress, itemSize, reduceMotion]);
+
   if (!permission) {
     return (
       <View style={styles.loadingContainer}>
@@ -625,22 +639,12 @@ function NativeGalleryScreen() {
     filteredAssets.length > 0 &&
     filteredAssets.every((a) => selectedIds.has(a.id));
 
-  const renderItem = ({ item }: { item: MediaAssetInfo }) => (
-    <MediaThumbnail
-      asset={item}
-      isSelected={selectedIds.has(item.id)}
-      selectMode={selectMode}
-      onPress={handleThumbnailPress}
-      onLongPress={handleLongPress}
-      size={itemSize}
-      loadPreview={visibleIds.has(item.id)}
-    />
-  );
-
-  const keyExtractor = (item: MediaAssetInfo) => item.id;
-
   const listHeader = (
-    <View onLayout={({ nativeEvent }) => { drag.headerHeight.current = nativeEvent.layout.height; }}>
+    <View onLayout={({ nativeEvent }) => {
+      const height = nativeEvent.layout.height;
+      drag.headerHeight.current = height;
+      setListHeaderHeight(height);
+    }}>
       {selectMode && (
         <View style={styles.selectModeHeader}>
           <Ionicons name="checkmark-circle" size={16} color={Colors.primary} />
@@ -727,17 +731,15 @@ function NativeGalleryScreen() {
       <GestureDetector gesture={drag.nativeScroll}>
       <FlatList
         ref={drag.list}
-        key={filter}
+        key={`${filter}-${oldestFirst}`}
         onScroll={({ nativeEvent }) => { drag.scrollY.current = nativeEvent.contentOffset.y; }}
         scrollEventThrottle={16}
         onContentSizeChange={(_, height) => { drag.contentHeight.current = height; }}
         contentInsetAdjustmentBehavior="never"
         data={filteredAssets}
-        extraData={visibleIds}
-        viewabilityConfig={viewabilityConfig}
-        onViewableItemsChanged={onViewableItemsChanged}
+        getItemLayout={getItemLayout}
         renderItem={renderItem}
-        keyExtractor={keyExtractor}
+        keyExtractor={galleryKey}
         numColumns={NUM_COLUMNS}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={ListEmpty}
@@ -764,7 +766,9 @@ function NativeGalleryScreen() {
               <View style={styles.loadingMoreInfo}>
                 {initialLoaded && assets.length > 0 && (
                   <Text style={styles.loadingMoreText}>
-                    {assets.length}{totalCount > 0 ? ` of ${totalCount}` : ""} items loaded. Sorting and selection apply to loaded items.
+                    {assets.length}{totalCount > 0 ? ` of ${totalCount}` : ""} items loaded. {sortBy === "largest" || sortBy === "smallest"
+                      ? "New batches are sorted by size without moving earlier items."
+                      : "Selection applies to loaded items."}
                   </Text>
                 )}
                 {loadIssue && (
@@ -779,7 +783,11 @@ function NativeGalleryScreen() {
                     <Text style={styles.pageActionText}>View diagnostic report</Text>
                   </Pressable>
                 )}
-                {loading && assets.length > 0 && <ActivityIndicator size="small" color={Colors.primary} />}
+                {assets.length > 0 && (
+                  <View style={styles.pageProgress}>
+                    {loading && <ActivityIndicator size="small" color={Colors.primary} accessibilityLabel="Loading more media" />}
+                  </View>
+                )}
                 {!loading && canLoadMore && loadIssue && (
                   <Pressable accessibilityRole="button" onPress={() => { void loadAssets(false, filter); }} style={styles.pageAction}>
                     <Text style={styles.pageActionText}>Retry loading more</Text>
@@ -799,12 +807,13 @@ function NativeGalleryScreen() {
             void loadAssets(false, filter);
           }
         }}
-        onEndReachedThreshold={0.45}
+        onEndReachedThreshold={0.7}
         showsVerticalScrollIndicator={false}
         removeClippedSubviews={Platform.OS === "android"}
-        initialNumToRender={12}
-        maxToRenderPerBatch={12}
-        windowSize={5}
+        initialNumToRender={8}
+        maxToRenderPerBatch={6}
+        updateCellsBatchingPeriod={32}
+        windowSize={3}
       />
       </GestureDetector>
       </View>
@@ -1061,6 +1070,7 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 6,
   },
+  pageProgress: { height: 20 },
   loadingMoreText: {
     fontFamily: "Inter_500Medium",
     fontSize: 13,

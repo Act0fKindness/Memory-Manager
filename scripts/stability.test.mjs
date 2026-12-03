@@ -83,3 +83,24 @@ test("the gallery edge scrolls under the finger only near an edge", async () => 
   assert.equal(galleryEdgeSpeed(500, 420), 680);
   assert.equal(galleryEdgeSpeed(10, 50), 0);
 });
+
+test("gallery pagination never moves earlier tiles, including in size sorts", async () => {
+  const { appendGalleryPage } = await import("../lib/gallery-layout.ts");
+  const loaded = [{ id: "a", fileSize: 40 }, { id: "b", fileSize: 60 }];
+  const next = [{ id: "c", fileSize: 30 }, { id: "d", fileSize: 900 }];
+  const ids = (items) => items.map(({ id }) => id);
+  assert.deepEqual(ids(appendGalleryPage(loaded, next, "largest")), ["a", "b", "d", "c"]);
+  assert.deepEqual(ids(appendGalleryPage(loaded, next, "smallest")), ["a", "b", "c", "d"]);
+  for (const sort of ["newest", "oldest"]) {
+    assert.deepEqual(ids(appendGalleryPage(loaded, next, sort)), ["a", "b", "c", "d"]);
+  }
+  assert.equal(appendGalleryPage(loaded, [], "largest"), loaded);
+  assert.deepEqual(ids(next), ["c", "d"]);
+});
+
+test("fixed row coordinates are independent of thumbnail load state and page count", async () => {
+  const { galleryRowLayout } = await import("../lib/gallery-layout.ts");
+  assert.deepEqual(galleryRowLayout(0, 132, 38), { index: 0, length: 132, offset: 38 });
+  assert.deepEqual(galleryRowLayout(29, 132, 38), { index: 29, length: 132, offset: 3866 });
+  assert.equal(galleryRowLayout(1000, 130, 0).offset, 130000);
+});
