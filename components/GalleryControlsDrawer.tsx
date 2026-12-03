@@ -10,10 +10,11 @@ import SortBar from "@/components/SortBar";
 interface GalleryControlsDrawerProps {
   expanded: boolean;
   bottomInset: number;
-  totalItems: number;
+  totalItems: number | null;
+  loadedItems: number;
   totalSize: number;
-  photoCount: number;
-  videoCount: number;
+  photoCount: number | null;
+  videoCount: number | null;
   activeFilter: MediaFilter;
   activeSort: SortOption;
   onToggle: () => void;
@@ -29,6 +30,7 @@ export default function GalleryControlsDrawer({
   expanded,
   bottomInset,
   totalItems,
+  loadedItems,
   totalSize,
   photoCount,
   videoCount,
@@ -150,6 +152,7 @@ export default function GalleryControlsDrawer({
       <View style={styles.content}>
         <StorageSummary
           totalItems={totalItems}
+          loadedItems={loadedItems}
           totalSize={totalSize}
           photoCount={photoCount}
           videoCount={videoCount}

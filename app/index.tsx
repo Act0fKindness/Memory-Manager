@@ -8,6 +8,7 @@ import {
   Alert,
   ActivityIndicator,
   AppState,
+  type ViewToken,
   RefreshControl,
   useWindowDimensions,
   Platform,
@@ -40,7 +41,7 @@ import PermissionScreen from "@/components/PermissionScreen";
 import CompressSheet from "@/components/CompressSheet";
 import FeedbackModal from "@/components/FeedbackModal";
 import { trackEvent } from "@/lib/analytics";
-import { nextGalleryPage } from "@/lib/gallery-pagination";
+import { nextGalleryPage, readGalleryCounts } from "@/lib/gallery-pagination";
 import { DiagnosticReport } from "@/components/DiagnosticReport";
 
 const NUM_COLUMNS = 3;
@@ -122,6 +123,14 @@ function NativeGalleryScreen() {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
+  const [libraryCounts, setLibraryCounts] = useState<{ photo: number | null; video: number | null }>({ photo: null, video: null });
+  const [countRevision, setCountRevision] = useState(0);
+  const [visibleIds, setVisibleIds] = useState<Set<string>>(() => new Set());
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<MediaAssetInfo>[] }) => {
+    const next = new Set(viewableItems.filter((entry) => entry.isViewable).map((entry) => entry.item.id));
+    setVisibleIds((current) => current.size === next.size && Array.from(next).every((id) => current.has(id)) ? current : next);
+  }).current;
+  const viewabilityConfig = useRef({ minimumViewTime: 100, itemVisiblePercentThreshold: 20 }).current;
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [sortBy, setSortBy] = useState<SortOption>("newest");
   const [selectMode, setSelectMode] = useState(false);
@@ -151,18 +160,9 @@ function NativeGalleryScreen() {
   );
 
   const requestRef = useRef(galleryRequest());
-  const scrollArmed = useRef(false);
 
   const itemSize = (width - 2 * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
 
-  const photoCount = useMemo(
-    () => assets.filter((a) => a.mediaType === "photo").length,
-    [assets]
-  );
-  const videoCount = useMemo(
-    () => assets.filter((a) => a.mediaType === "video").length,
-    [assets]
-  );
   const totalSize = useMemo(
     () => assets.reduce((sum, a) => sum + a.fileSize, 0),
     [assets]
@@ -238,17 +238,43 @@ function NativeGalleryScreen() {
   React.useEffect(() => {
     if (Platform.OS !== "ios") return;
     const subscription = AppState.addEventListener("memoryWarning", () => {
-      scrollArmed.current = false;
       setMemoryWarning(true);
     });
     return () => subscription.remove();
   }, []);
 
   const granted = Boolean(permission?.granted);
+  const accessPrivileges = permission?.accessPrivileges;
+  React.useEffect(() => {
+    if (!granted) {
+      setLibraryCounts({ photo: null, video: null });
+      return;
+    }
+    let active = true;
+    let revision = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const request = () => {
+      const id = ++revision;
+      void readGalleryCounts(fetchMediaPage).then((result) => {
+        if (active && revision === id) setLibraryCounts(result);
+      });
+    };
+    // Give the first gallery page priority over the two count-only queries.
+    timer = setTimeout(request, 250);
+    const listener = MediaLibrary.addListener(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(request, 350);
+    });
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+      listener.remove();
+    };
+  }, [granted, accessPrivileges, countRevision]);
   React.useEffect(() => {
     requestRef.current = galleryRequest();
-    scrollArmed.current = false;
     setAssets([]);
+    setVisibleIds(new Set());
     setTotalCount(0);
     setCanLoadMore(false);
     setInitialLoaded(false);
@@ -264,6 +290,7 @@ function NativeGalleryScreen() {
     requestRef.current = galleryRequest();
     setCanLoadMore(false);
     setRefreshing(true);
+    setCountRevision((previous) => previous + 1);
     void loadAssets(true, filter);
   }, [filter, loadAssets]);
 
@@ -588,6 +615,7 @@ function NativeGalleryScreen() {
       onPress={handleThumbnailPress}
       onLongPress={handleLongPress}
       size={itemSize}
+      loadPreview={visibleIds.has(item.id)}
     />
   );
 
@@ -662,13 +690,24 @@ function NativeGalleryScreen() {
       </View>
 
       {memoryWarning && (
-        <Text accessibilityLiveRegion="polite" style={styles.memoryWarning}>
-          iOS reported low memory. Automatic loading is paused. You can still load more when you’re ready.
-        </Text>
+        <View style={styles.memoryWarning}>
+          <Text accessibilityLiveRegion="polite" style={styles.memoryWarningText}>
+            iOS reported low memory. Automatic loading is paused.
+          </Text>
+          <Pressable accessibilityRole="button" onPress={() => {
+            setMemoryWarning(false);
+          }} style={styles.pageAction}>
+            <Text style={styles.pageActionText}>Resume automatic loading</Text>
+          </Pressable>
+        </View>
       )}
 
       <FlatList
+        key={filter}
         data={filteredAssets}
+        extraData={visibleIds}
+        viewabilityConfig={viewabilityConfig}
+        onViewableItemsChanged={onViewableItemsChanged}
         renderItem={renderItem}
         keyExtractor={keyExtractor}
         numColumns={NUM_COLUMNS}
@@ -713,9 +752,9 @@ function NativeGalleryScreen() {
                   </Pressable>
                 )}
                 {loading && assets.length > 0 && <ActivityIndicator size="small" color={Colors.primary} />}
-                {!loading && canLoadMore && (
+                {!loading && canLoadMore && loadIssue && (
                   <Pressable accessibilityRole="button" onPress={() => { void loadAssets(false, filter); }} style={styles.pageAction}>
-                    <Text style={styles.pageActionText}>{loadIssue ? "Retry loading more" : "Load more media"}</Text>
+                    <Text style={styles.pageActionText}>Retry loading more</Text>
                   </Pressable>
                 )}
                 {!loading && loadIssue && !canLoadMore && (
@@ -727,10 +766,8 @@ function NativeGalleryScreen() {
             </View>
           ) : null
         }
-        onScrollBeginDrag={() => { scrollArmed.current = true; }}
         onEndReached={() => {
-          if (scrollArmed.current && canLoadMore && !memoryWarning && !loadIssue && !requestRef.current.pending) {
-            scrollArmed.current = false;
+          if (canLoadMore && !memoryWarning && !loadIssue && !requestRef.current.pending) {
             void loadAssets(false, filter);
           }
         }}
@@ -748,10 +785,15 @@ function NativeGalleryScreen() {
         <GalleryControlsDrawer
           expanded={controlsExpanded}
           bottomInset={insets.bottom}
-          totalItems={assets.length}
+          totalItems={filter === "all" && initialLoaded
+            ? totalCount
+            : libraryCounts.photo !== null && libraryCounts.video !== null
+              ? libraryCounts.photo + libraryCounts.video
+              : null}
           totalSize={totalSize}
-          photoCount={photoCount}
-          videoCount={videoCount}
+          photoCount={filter === "photo" && initialLoaded ? totalCount : libraryCounts.photo}
+          videoCount={filter === "video" && initialLoaded ? totalCount : libraryCounts.video}
+          loadedItems={assets.length}
           activeFilter={filter}
           activeSort={sortBy}
           onToggle={() => setControlsExpanded((current) => !current)}
@@ -970,7 +1012,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: Colors.text,
   },
-  memoryWarning: { color: Colors.white, backgroundColor: Colors.surface, padding: 12 },
+  memoryWarning: { backgroundColor: Colors.surface, padding: 12 },
+  memoryWarningText: { color: Colors.white, textAlign: "center" },
   pageAction: { alignSelf: "center", padding: 12 },
   pageActionText: { color: Colors.primary, fontFamily: "Inter_600SemiBold" },
   loadingMore: {

@@ -49,3 +49,16 @@ test("only whitelisted diagnostics can leave the report", () => {
     platform: "secret", osVersion: "secret", appVersion: "secret",
   }, undefined, "gallery_load_failed"), /secret|redact/i);
 });
+
+test("photo and video counts request only one item per media type", async () => {
+  const { readGalleryCounts } = await import("../lib/gallery-pagination.ts");
+  const calls = [];
+  const result = await readGalleryCounts(async (...args) => {
+    calls.push(args);
+    if (args[0] === "photo") return { totalCount: 29074 };
+    throw new Error("access changed");
+  });
+  assert.deepEqual(calls, [["photo", undefined, 1], ["video", undefined, 1]]);
+  assert.deepEqual(result, { photo: 29074, video: null });
+  assert.deepEqual(await readGalleryCounts(async () => ({ totalCount: 0 })), { photo: 0, video: 0 });
+});

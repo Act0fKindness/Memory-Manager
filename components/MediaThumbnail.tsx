@@ -13,6 +13,7 @@ interface MediaThumbnailProps {
   onPress: (asset: MediaAssetInfo) => void;
   onLongPress: (asset: MediaAssetInfo) => void;
   size: number;
+  loadPreview?: boolean;
 }
 
 export default function MediaThumbnail({
@@ -22,6 +23,7 @@ export default function MediaThumbnail({
   onPress,
   onLongPress,
   size,
+  loadPreview = true,
 }: MediaThumbnailProps) {
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const handlePress = useCallback(() => {
@@ -53,7 +55,11 @@ export default function MediaThumbnail({
       ]}
       testID={`media-thumbnail-${asset.id}`}
     >
-      {failedUri === asset.uri || !asset.uri ? (
+      {!loadPreview ? (
+        <View style={styles.thumbnailPlaceholder} pointerEvents="none">
+          <Ionicons name={isVideo ? "videocam-outline" : "image-outline"} size={20} color={Colors.textMuted} />
+        </View>
+      ) : failedUri === asset.uri || !asset.uri ? (
         <View style={styles.previewUnavailable}>
           <Ionicons name={isVideo ? "videocam-outline" : "image-outline"} size={24} color={Colors.textMuted} />
           <Text style={styles.previewUnavailableText}>Preview unavailable</Text>
