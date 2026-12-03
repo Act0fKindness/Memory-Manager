@@ -33,6 +33,12 @@ import DuplicateGroupCard from "@/components/DuplicateGroupCard";
 import MediaViewer from "@/components/MediaViewer";
 import { trackEvent } from "@/lib/analytics";
 
+// Native pre-processing can decode a full image before shrinking it for hashing.
+const MAX_SCAN_PHOTOS = 500;
+const MAX_SCAN_PAGES = 10;
+const SCAN_PAGE_SIZE = 100;
+const MAX_FINGERPRINT_PIXELS = 20_000_000;
+
 export default function DuplicatesScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -48,7 +54,6 @@ export default function DuplicatesScreen() {
   const [scanned, setScanned] = useState(false);
   const [scanCount, setScanCount] = useState(0);
   const [scanTotal, setScanTotal] = useState(0);
-  const [analyzing, setAnalyzing] = useState(false);
   const [groups, setGroups] = useState<DuplicateGroup[]>([]);
   const [scanIssue, setScanIssue] = useState<string | null>(null);
   const [keepOverrides, setKeepOverrides] = useState<Record<string, string>>({});
@@ -57,39 +62,62 @@ export default function DuplicatesScreen() {
   const [viewer, setViewer] = useState<{ groupId: string; index: number } | null>(null);
 
   const scanRunId = useRef(0);
+  const activeScan = useRef<{ aborted: boolean } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const scanLibrary = useCallback(async () => {
+    if (activeScan.current) return;
+    const signal = { aborted: false };
+    activeScan.current = signal;
     const runId = ++scanRunId.current;
-    const isStale = () => scanRunId.current !== runId;
+    const isCurrent = () => scanRunId.current === runId;
+    const isStale = () => signal.aborted || !isCurrent();
+    const issues: string[] = [];
 
     setScanning(true);
+    setCancelling(false);
     setScanned(false);
     setScanCount(0);
     setScanTotal(0);
-    setAnalyzing(false);
     setGroups([]);
     setScanIssue(null);
     setKeepOverrides({});
     setSelectedToDelete(new Set());
+    setViewer(null);
     setScanPhase("listing");
     setHashProgress({ processed: 0, total: 0 });
     try {
       let cursor: string | undefined;
       let hasMore = true;
       const seenCursors = new Set<string>();
+      const seenAssets = new Set<string>();
       let total = 0;
+      let pages = 0;
+      let paginationInterrupted = false;
       const all: MediaAssetInfo[] = [];
 
-      while (hasMore) {
+      while (hasMore && all.length < MAX_SCAN_PHOTOS && pages < MAX_SCAN_PAGES) {
+        if (isStale()) return;
         if (cursor && seenCursors.has(cursor)) {
-          console.warn("Media library pagination repeated a cursor; stopping the duplicate scan.");
+          paginationInterrupted = true;
           break;
         }
         if (cursor) seenCursors.add(cursor);
 
-        const page = await fetchMediaPage("photo", cursor, 500);
+        const page = await fetchMediaPage(
+          "photo",
+          cursor,
+          Math.min(SCAN_PAGE_SIZE, MAX_SCAN_PHOTOS - all.length),
+        );
         if (isStale()) return;
+        pages++;
         for (const a of page.assets) {
+          if (all.length >= MAX_SCAN_PHOTOS) {
+            paginationInterrupted = true;
+            break;
+          }
+          if (seenAssets.has(a.id)) continue;
+          seenAssets.add(a.id);
           all.push({
             id: a.id,
             uri: a.uri,
@@ -107,70 +135,65 @@ export default function DuplicatesScreen() {
         const cursorAdvanced = nextCursor !== undefined && nextCursor !== cursor;
         cursor = nextCursor;
         hasMore = page.hasNextPage && page.assets.length > 0 && cursorAdvanced;
-        if (page.hasNextPage && !hasMore) {
-          console.warn("Media library pagination did not advance; stopping the duplicate scan.");
-        }
+        paginationInterrupted ||= page.hasNextPage && !hasMore;
         if (page.totalCount > 0) total = page.totalCount;
         setScanTotal(total);
         setScanCount(all.length);
-        if (hasMore) {
-          await new Promise<void>((r) => setTimeout(r, 0));
-        }
-      }
-
-      setScanning(false);
-      if (all.length === 0) {
-        setScanIssue(
-          "No photos were available to scan. Grant full photo-library access and use a development build if Expo Go is restricting access."
-        );
-      } else if (accessPrivileges === "limited") {
-        setScanIssue(
-          `Only the ${all.length} photos allowed by limited access were scanned. Grant full photo-library access to check the complete library.`
-        );
-      }
-
-      setScanPhase("fingerprinting");
-      setHashProgress({ processed: 0, total: all.length });
-      let hashes: Map<string, ImageHash> = new Map();
-      try {
-        hashes = await computeHashesForAssets(
-          all.map((a) => ({
-            id: a.id,
-            uri: a.uri,
-            modificationTime: a.modificationTime,
-            mediaType: a.mediaType,
-          })),
-          (p) => {
-            if (isStale()) return;
-            setHashProgress({ processed: p.processed, total: p.total });
-          },
-        );
-        if (all.length > 0 && hashes.size === 0) {
-          setScanIssue(
-            "The app could list your photos but could not read their image content. If you're using Expo Go, use a development build and grant full photo access."
-          );
-        } else if (hashes.size < all.length) {
-          setScanIssue(
-            `Only ${hashes.size} of ${all.length} photos could be checked by image content. Cloud-only or restricted photos may be missing from these results.`
-          );
-        }
-        pruneHashCache(new Set(all.map((a) => a.id))).catch(() => {});
-      } catch (err) {
-        console.warn("Perceptual hashing failed, falling back to heuristic only:", err);
+        if (hasMore) await new Promise<void>((r) => setTimeout(r, 0));
       }
       if (isStale()) return;
 
+      const incomplete = hasMore || paginationInterrupted || (total > 0 && all.length < total);
+      if (incomplete) {
+        issues.push(
+          `This scan checked ${all.length}${total > 0 ? ` of ${total}` : ""} recently modified photos. The rest of the library was not checked.`,
+        );
+      }
+      if (accessPrivileges === "limited") {
+        issues.push("Only photos allowed by limited access can be scanned.");
+      }
+      if (all.length === 0) issues.push("No photos were available to scan.");
+
+      setScanPhase("fingerprinting");
+      const eligible = all.filter(
+        (a) => a.width > 0 && a.height > 0 && a.width * a.height <= MAX_FINGERPRINT_PIXELS,
+      );
+      setHashProgress({ processed: 0, total: eligible.length });
+      let hashes: Map<string, ImageHash> = new Map();
+      try {
+        if (eligible.length > 0) {
+          hashes = await computeHashesForAssets(
+            eligible,
+            ({ processed, total }) => {
+              if (!isStale()) setHashProgress({ processed, total });
+            },
+            signal,
+          );
+        }
+      } catch {
+        // A failed content check is reported below without logging asset details.
+      }
+      if (isStale()) return;
+      if (hashes.size < all.length) {
+        issues.push(
+          `Only ${hashes.size} of ${all.length} listed photos could be checked by image content. Very large, cloud-only or restricted photos may be missing from these results.`,
+        );
+      }
+      // A bounded, interrupted or permission-limited scan isn't authoritative
+      // for removing out-of-scope entries from the cache.
+      if (!incomplete && accessPrivileges === "all" && all.length > 0) {
+        pruneHashCache(seenAssets).catch(() => {});
+      }
+
       setScanPhase("matching");
-      setAnalyzing(true);
-      setKeepOverrides({});
+      setScanIssue(issues.length > 0 ? issues.join(" ") : null);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (isStale()) return;
 
       const selection = new Set<string>();
       const finalGroups = await findDuplicateGroupsStreaming(
         all,
-        (partial) => {
-          if (isStale()) return;
-          setGroups(partial);
-        },
+        () => {},
         isStale,
         hashes,
       );
@@ -188,12 +211,14 @@ export default function DuplicatesScreen() {
         group_count: finalGroups.length,
         duplicate_item_count: finalGroups.reduce((count, group) => count + group.assets.length, 0),
       });
-    } catch (err) {
-      console.error("Duplicate scan failed:", err);
+    } catch {
+      if (!isStale()) setScanIssue("The photo scan could not finish. Try scanning again.");
     } finally {
-      if (!isStale()) {
+      if (activeScan.current === signal) activeScan.current = null;
+      if (isCurrent()) {
+        if (signal.aborted) setScanIssue("The photo scan was stopped before it finished.");
         setScanning(false);
-        setAnalyzing(false);
+        setCancelling(false);
         setScanned(true);
         setScanPhase("idle");
       }
@@ -205,7 +230,11 @@ export default function DuplicatesScreen() {
       scanLibrary();
     }
     return () => {
+      // Invalidate the current run rather than capturing an earlier generation.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       scanRunId.current++;
+      if (activeScan.current) activeScan.current.aborted = true;
+      activeScan.current = null;
     };
   }, [permission?.granted, scanLibrary]);
 
@@ -439,7 +468,6 @@ export default function DuplicatesScreen() {
                   item_count: idsToDelete.length,
                   outcome: "success",
                 });
-                const idSet = new Set(idsToDelete);
                 setGroups((prev) => prev.filter((g) => g.id !== group.id));
                 setKeepOverrides((prev) => {
                   if (!(group.id in prev)) return prev;
@@ -566,34 +594,51 @@ export default function DuplicatesScreen() {
         )}
         ListHeaderComponent={
           <View style={styles.summary}>
-            {scanning || analyzing ? (
-              <View style={styles.scanRow}>
-                <ActivityIndicator color={Colors.primary} />
-                <Text style={styles.summaryText}>
-                  {scanPhase === "listing" &&
-                    (scanCount > 0
-                      ? `Scanning ${scanCount}${scanTotal > 0 ? ` of ${scanTotal}` : ""} photos...`
-                      : "Scanning your library...")}
-                  {scanPhase === "fingerprinting" &&
-                    `Fingerprinting photos... ${hashProgress.processed}/${hashProgress.total}`}
-                  {scanPhase === "matching" &&
-                    `Finding duplicates... ${effectiveGroups.length > 0 ? `(${effectiveGroups.length} groups so far)` : ""}`}
-                  {scanPhase === "idle" && "Scanning..."}
-                </Text>
+            {scanning || !scanned ? (
+              <View>
+                <View style={styles.scanRow}>
+                  <ActivityIndicator color={Colors.primary} />
+                  <Text style={styles.summaryText}>
+                    {scanPhase === "listing" &&
+                      (scanCount > 0
+                        ? `Scanning ${scanCount}${scanTotal > 0 ? ` of ${scanTotal}` : ""} photos...`
+                        : "Scanning your library...")}
+                    {scanPhase === "fingerprinting" &&
+                      `Fingerprinting photos... ${hashProgress.processed}/${hashProgress.total}`}
+                    {scanPhase === "matching" && "Finding duplicates..."}
+                    {scanPhase === "idle" && "Scanning..."}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={cancelling}
+                  style={styles.rescanBtn}
+                  onPress={() => {
+                    if (activeScan.current) {
+                      activeScan.current.aborted = true;
+                      setCancelling(true);
+                    }
+                  }}
+                  testID="cancel-scan-btn"
+                >
+                  <Text style={styles.rescanText}>{cancelling ? "Stopping…" : "Stop scan"}</Text>
+                </Pressable>
               </View>
             ) : (
               <>
                 <Text style={styles.summaryTitle}>
                   {effectiveGroups.length === 0
-                    ? "No duplicates found"
+                    ? (scanIssue ? "Scan incomplete" : "No duplicates found")
                     : `${effectiveGroups.length} duplicate group${effectiveGroups.length > 1 ? "s" : ""}`}
                 </Text>
                 <Text style={styles.summarySubtitle}>
                   {effectiveGroups.length === 0
-                    ? "Your photo library looks tidy."
+                    ? (scanIssue ? "No duplicate groups to review from this scan." : "Your photo library looks tidy.")
                     : `${totalDuplicateCount} photos · up to ${formatFileSize(totalPotentialSavings)} can be freed`}
                 </Text>
                 {scanIssue ? <Text style={styles.scanIssue}>{scanIssue}</Text> : null}
+                {effectiveGroups.length > 0 &&
+                  <Text style={styles.summarySubtitle}>Review matches before deleting any photos.</Text>}
                 <Pressable style={styles.rescanBtn} onPress={scanLibrary} testID="rescan-btn">
                   <Ionicons name="refresh" size={14} color={Colors.primary} />
                   <Text style={styles.rescanText}>Rescan</Text>
@@ -603,14 +648,12 @@ export default function DuplicatesScreen() {
           </View>
         }
         ListEmptyComponent={
-          !scanning && !analyzing && scanned ? (
+          !scanning && scanned && !scanIssue ? (
             <View style={styles.center}>
               <Ionicons name="checkmark-circle" size={56} color={Colors.success} />
-              <Text style={styles.emptyTitle}>You're all clean</Text>
+              <Text style={styles.emptyTitle}>No matches in checked photos</Text>
               <Text style={styles.emptyText}>
-                {scanIssue
-                  ? "Duplicate detection could not check the full image content."
-                  : "We didn't find any obvious duplicate or burst photos in your library."}
+                No obvious duplicates or burst photos were found in this scan.
               </Text>
             </View>
           ) : null

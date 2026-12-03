@@ -7,8 +7,8 @@ import {
   Pressable,
   Alert,
   ActivityIndicator,
+  AppState,
   RefreshControl,
-  InteractionManager,
   useWindowDimensions,
   Platform,
 } from "react-native";
@@ -40,8 +40,15 @@ import PermissionScreen from "@/components/PermissionScreen";
 import CompressSheet from "@/components/CompressSheet";
 import FeedbackModal from "@/components/FeedbackModal";
 import { trackEvent } from "@/lib/analytics";
+import { nextGalleryPage } from "@/lib/gallery-pagination";
+import { DiagnosticReport } from "@/components/DiagnosticReport";
 
 const NUM_COLUMNS = 3;
+const GALLERY_PAGE_SIZE = 90;
+
+function galleryRequest() {
+  return { pending: false, cursor: undefined as string | undefined, seenCursors: new Set<string>(), seenIds: new Set<string>() };
+}
 
 function WebFallback() {
   const insets = useSafeAreaInsets();
@@ -55,7 +62,7 @@ function WebFallback() {
         </View>
         <Text style={webFallbackStyles.title}>Open on Your Device</Text>
         <Text style={webFallbackStyles.description}>
-          This app requires access to your device's photo library. Please open it on your iPhone or Android device using the Expo Go app.
+          This app requires access to your device’s photo library. Please open it on your iPhone or Android device using the Expo Go app.
         </Text>
       </View>
     </View>
@@ -121,6 +128,10 @@ function NativeGalleryScreen() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [initialLoaded, setInitialLoaded] = useState(false);
+  const [canLoadMore, setCanLoadMore] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [memoryWarning, setMemoryWarning] = useState(false);
+  const [loadIssue, setLoadIssue] = useState<"unavailable" | "stalled" | null>(null);
   const [viewingIndex, setViewingIndex] = useState<number | null>(null);
   const [showBulkCompressSheet, setShowBulkCompressSheet] = useState(false);
   const [compressingProgress, setCompressingProgress] = useState<{ current: number; total: number; bytesSaved: number } | null>(null);
@@ -139,8 +150,8 @@ function NativeGalleryScreen() {
     [assets, selectedIds]
   );
 
-  const loadedRef = useRef(false);
-  const loadingRef = useRef(false);
+  const requestRef = useRef(galleryRequest());
+  const scrollArmed = useRef(false);
 
   const itemSize = (width - 2 * (NUM_COLUMNS - 1)) / NUM_COLUMNS;
 
@@ -174,118 +185,99 @@ function NativeGalleryScreen() {
     return sortAssets(result, sortBy);
   }, [assets, filter, sortBy]);
 
-  const loadAllAssets = useCallback(
-    async () => {
-      if (loadingRef.current) return;
-      loadingRef.current = true;
-      setLoading(true);
-
-      try {
-        let cursor: string | undefined = undefined;
-        let hasMore = true;
-        const seenCursors = new Set<string>();
-        let isFirst = true;
-        let loadedPhotoCount = 0;
-        let loadedVideoCount = 0;
-
-        while (hasMore) {
-          if (cursor && seenCursors.has(cursor)) {
-            console.warn("Media library pagination repeated a cursor; stopping the scan.");
-            break;
-          }
-          if (cursor) seenCursors.add(cursor);
-
-          const page = await fetchMediaPage("all", cursor, 200);
-
-          const assetsWithEstimates: MediaAssetInfo[] = page.assets.map((a) => ({
-            id: a.id,
-            uri: a.uri,
-            filename: a.filename,
-            mediaType: a.mediaType,
-            width: a.width,
-            height: a.height,
-            duration: a.duration,
-            creationTime: a.creationTime,
-            modificationTime: a.modificationTime,
-            fileSize: estimateFileSize(a),
-          }));
-          loadedPhotoCount += assetsWithEstimates.filter((a) => a.mediaType === "photo").length;
-          loadedVideoCount += assetsWithEstimates.filter((a) => a.mediaType === "video").length;
-
-          if (isFirst) {
-            setAssets(assetsWithEstimates);
-            setTotalCount(page.totalCount);
-            setInitialLoaded(true);
-            isFirst = false;
-          } else {
-            setAssets((prev) => {
-              const existingIds = new Set(prev.map((a) => a.id));
-              const newItems = assetsWithEstimates.filter((a) => !existingIds.has(a.id));
-              return [...prev, ...newItems];
-            });
-          }
-
-          const nextCursor = page.endCursor || undefined;
-          const cursorAdvanced = nextCursor !== undefined && nextCursor !== cursor;
-          cursor = nextCursor;
-          hasMore = page.hasNextPage && page.assets.length > 0 && cursorAdvanced;
-
-          if (page.hasNextPage && !hasMore) {
-            console.warn("Media library pagination did not advance; stopping the scan.");
-          }
-
-          if (hasMore) {
-            await new Promise<void>((resolve) => {
-              InteractionManager.runAfterInteractions(() => resolve());
-            });
-          }
-        }
-        trackEvent("media_library_loaded", {
-          item_count: loadedPhotoCount + loadedVideoCount,
-          photo_count: loadedPhotoCount,
-          video_count: loadedVideoCount,
-        });
-      } catch (err) {
-        console.error("Failed to load assets:", err);
-      } finally {
-        loadingRef.current = false;
-        setLoading(false);
-      }
-    },
-    []
-  );
-
-  const handleRefresh = useCallback(async () => {
-    setRefreshing(true);
-    loadingRef.current = false;
+  const loadAssets = useCallback(async (first: boolean, targetFilter: MediaFilter) => {
+    const request = requestRef.current;
+    if (request.pending || (!first && !request.cursor)) return;
+    const after = first ? undefined : request.cursor;
+    request.pending = true;
+    setLoading(true);
+    setLoadIssue(null);
 
     try {
-      await loadAllAssets();
-    } catch (err) {
-      console.error("Failed to refresh:", err);
+      const page = await fetchMediaPage(targetFilter, after, GALLERY_PAGE_SIZE);
+      if (requestRef.current !== request) return;
+      if (first) {
+        request.seenIds.clear();
+        request.seenCursors.clear();
+      }
+      const next = nextGalleryPage(page, after, request.seenCursors, request.seenIds);
+      const items = next.assets.map((asset): MediaAssetInfo => ({
+        id: asset.id,
+        uri: asset.uri,
+        filename: asset.filename,
+        mediaType: asset.mediaType,
+        width: asset.width,
+        height: asset.height,
+        duration: asset.duration,
+        creationTime: asset.creationTime,
+        modificationTime: asset.modificationTime,
+        fileSize: estimateFileSize(asset),
+      }));
+      request.cursor = next.cursor;
+      setCanLoadMore(Boolean(next.cursor));
+      setLoadIssue(next.stalled ? "stalled" : null);
+      setAssets((current) => first ? items : [...current, ...items]);
+      setTotalCount(page.totalCount);
+      setInitialLoaded(true);
+      if (first) trackEvent("media_library_first_page_loaded", {
+        item_count: items.length,
+        photo_count: items.filter((a) => a.mediaType === "photo").length,
+        video_count: items.filter((a) => a.mediaType === "video").length,
+      });
+    } catch {
+      if (requestRef.current === request) setLoadIssue("unavailable");
     } finally {
-      setRefreshing(false);
+      request.pending = false;
+      if (requestRef.current === request) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [loadAllAssets]);
-
-  const handlePermissionGranted = useCallback(async () => {
-    const result = await requestPermission();
-    trackEvent("media_permission_result", {
-      granted: Boolean(result?.granted),
-      can_ask_again: Boolean(result?.canAskAgain),
-    });
-    if (result?.granted && !loadedRef.current) {
-      loadedRef.current = true;
-      loadAllAssets();
-    }
-  }, [requestPermission, loadAllAssets]);
+  }, []);
 
   React.useEffect(() => {
-    if (permission?.granted && !loadedRef.current) {
-      loadedRef.current = true;
-      loadAllAssets();
+    if (Platform.OS !== "ios") return;
+    const subscription = AppState.addEventListener("memoryWarning", () => {
+      scrollArmed.current = false;
+      setMemoryWarning(true);
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const granted = Boolean(permission?.granted);
+  React.useEffect(() => {
+    requestRef.current = galleryRequest();
+    scrollArmed.current = false;
+    setAssets([]);
+    setTotalCount(0);
+    setCanLoadMore(false);
+    setInitialLoaded(false);
+    setRefreshing(false);
+    setLoadIssue(null);
+    if (granted) void loadAssets(true, filter);
+    else setLoading(false);
+    return () => { requestRef.current = galleryRequest(); };
+  }, [granted, filter, loadAssets]);
+
+  const handleRefresh = useCallback(() => {
+    if (requestRef.current.pending) return;
+    requestRef.current = galleryRequest();
+    setCanLoadMore(false);
+    setRefreshing(true);
+    void loadAssets(true, filter);
+  }, [filter, loadAssets]);
+
+  const handlePermissionGranted = useCallback(async () => {
+    try {
+      const result = await requestPermission();
+      trackEvent("media_permission_result", {
+        granted: Boolean(result?.granted),
+        can_ask_again: Boolean(result?.canAskAgain),
+      });
+    } catch {
+      Alert.alert("Couldn’t open photo access", "Please check Photo Library access in Settings and try again.");
     }
-  }, [permission?.granted, loadAllAssets]);
+  }, [requestPermission]);
 
   const handleThumbnailPress = useCallback(
     (asset: MediaAssetInfo) => {
@@ -615,6 +607,7 @@ function NativeGalleryScreen() {
   );
 
   const ListEmpty = () => {
+    if (loadIssue && !assets.length) return null;
     if (loading || !initialLoaded) {
       return (
         <View style={styles.emptyContainer}>
@@ -668,6 +661,12 @@ function NativeGalleryScreen() {
         )}
       </View>
 
+      {memoryWarning && (
+        <Text accessibilityLiveRegion="polite" style={styles.memoryWarning}>
+          iOS reported low memory. Automatic loading is paused. You can still load more when you’re ready.
+        </Text>
+      )}
+
       <FlatList
         data={filteredAssets}
         renderItem={renderItem}
@@ -693,32 +692,57 @@ function NativeGalleryScreen() {
           />
         }
         ListFooterComponent={
-          loading && assets.length > 0 ? (
+          canLoadMore || loading || loadIssue || (initialLoaded && assets.length > 0) ? (
             <View style={styles.loadingMore}>
-              <ActivityIndicator size="small" color={Colors.primary} />
               <View style={styles.loadingMoreInfo}>
-                <Text style={styles.loadingMoreText}>
-                  Loading media... {assets.length}{totalCount > 0 ? ` of ${totalCount}` : ""}
-                </Text>
-                {totalCount > 0 && (
-                  <View style={styles.progressBarBg}>
-                    <View
-                      style={[
-                        styles.progressBarFill,
-                        { width: `${Math.min((assets.length / totalCount) * 100, 100)}%` as any },
-                      ]}
-                    />
-                  </View>
+                {initialLoaded && assets.length > 0 && (
+                  <Text style={styles.loadingMoreText}>
+                    {assets.length}{totalCount > 0 ? ` of ${totalCount}` : ""} items loaded. Sorting and selection apply to loaded items.
+                  </Text>
+                )}
+                {loadIssue && (
+                  <Text style={styles.loadingMoreText}>
+                    {loadIssue === "stalled"
+                      ? "The photo library stopped returning new items. Pull to refresh to try again."
+                      : "Some media couldn’t load. Check photo access and try again."}
+                  </Text>
+                )}
+                {loadIssue && (
+                  <Pressable accessibilityRole="button" onPress={() => setShowDiagnostics(true)} style={styles.pageAction}>
+                    <Text style={styles.pageActionText}>View diagnostic report</Text>
+                  </Pressable>
+                )}
+                {loading && assets.length > 0 && <ActivityIndicator size="small" color={Colors.primary} />}
+                {!loading && canLoadMore && (
+                  <Pressable accessibilityRole="button" onPress={() => { void loadAssets(false, filter); }} style={styles.pageAction}>
+                    <Text style={styles.pageActionText}>{loadIssue ? "Retry loading more" : "Load more media"}</Text>
+                  </Pressable>
+                )}
+                {!loading && loadIssue && !canLoadMore && (
+                  <Pressable accessibilityRole="button" onPress={handleRefresh} style={styles.pageAction}>
+                    <Text style={styles.pageActionText}>Retry gallery</Text>
+                  </Pressable>
                 )}
               </View>
             </View>
           ) : null
         }
+        onScrollBeginDrag={() => { scrollArmed.current = true; }}
+        onEndReached={() => {
+          if (scrollArmed.current && canLoadMore && !memoryWarning && !loadIssue && !requestRef.current.pending) {
+            scrollArmed.current = false;
+            void loadAssets(false, filter);
+          }
+        }}
+        onEndReachedThreshold={0.45}
         showsVerticalScrollIndicator={false}
-        removeClippedSubviews={Platform.OS !== "web"}
-        maxToRenderPerBatch={30}
-        windowSize={10}
+        removeClippedSubviews={Platform.OS === "android"}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={5}
       />
+
+      <DiagnosticReport visible={showDiagnostics} onClose={() => setShowDiagnostics(false)} event="gallery_load_failed" />
 
       {!selectMode && (
         <GalleryControlsDrawer
@@ -751,18 +775,6 @@ function NativeGalleryScreen() {
           onCancel={handleCancelSelection}
           allSelected={allSelected}
         />
-      )}
-
-      {loading && (
-        <View style={styles.loadingOverlay}>
-          <View style={styles.loadingBox}>
-            <ActivityIndicator size="large" color={Colors.primary} />
-            <Text style={styles.loadingBoxTitle}>Loading Your Media</Text>
-            <Text style={styles.loadingBoxText}>
-              Please wait whilst we load your files{assets.length > 0 ? ` (${assets.length}${totalCount > 0 ? ` / ${totalCount}` : ""})` : ""}
-            </Text>
-          </View>
-        </View>
       )}
 
       {deleting && (
@@ -958,6 +970,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: Colors.text,
   },
+  memoryWarning: { color: Colors.white, backgroundColor: Colors.surface, padding: 12 },
+  pageAction: { alignSelf: "center", padding: 12 },
+  pageActionText: { color: Colors.primary, fontFamily: "Inter_600SemiBold" },
   loadingMore: {
     flexDirection: "row",
     alignItems: "center",

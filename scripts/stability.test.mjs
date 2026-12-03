@@ -1,0 +1,51 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { nextGalleryPage } from "../lib/gallery-pagination.ts";
+import { createErrorReport } from "../lib/error-report.ts";
+
+const page = (ids, endCursor, hasNextPage = true) => ({ assets: ids.map((id) => ({ id })), endCursor, hasNextPage });
+
+test("accepts fresh pages and removes overlap", () => {
+  const cursors = new Set();
+  const ids = new Set();
+  const first = nextGalleryPage(page(["1", "2"], "a"), undefined, cursors, ids);
+  assert.equal(first.cursor, "a");
+  assert.deepEqual(first.assets.map(({ id }) => id), ["1", "2"]);
+  const second = nextGalleryPage(page(["2", "3"], "b"), "a", cursors, ids);
+  assert.equal(second.cursor, "b");
+  assert.deepEqual(second.assets.map(({ id }) => id), ["3"]);
+  const third = nextGalleryPage(page(["4"], "", false), "b", cursors, ids);
+  assert.equal(third.cursor, undefined);
+  assert.equal(third.stalled, false);
+});
+
+test("halts empty, duplicate, missing and cyclic cursor pages", () => {
+  for (const [incoming, requested, seen] of [
+    [page([], "b"), "a", []],
+    [page(["1"], "b"), "a", []],
+    [page(["3"], ""), "a", []],
+    [page(["3"], "a"), "a", []],
+    [page(["3"], "a"), "b", ["a"]],
+  ]) {
+    const result = nextGalleryPage(incoming, requested, new Set(seen), new Set(["1"]));
+    assert.equal(result.cursor, undefined);
+    assert.equal(result.stalled, true);
+  }
+});
+
+test("only whitelisted diagnostics can leave the report", () => {
+  const report = createErrorReport(
+    new TypeError("Private photo path file:///sensitive.jpeg"),
+    { platform: "ios", osVersion: "18.7.8", appVersion: "1.0.0" },
+    "at NativeGalleryScreen (private-path)",
+  );
+  assert.match(report, /Type: TypeError/);
+  assert.match(report, /Area: Media gallery/);
+  assert.match(report, /OS version: 18.7.8/);
+  assert.doesNotMatch(report, /private|sensitive|file:/i);
+  const untrusted = new Error("redact me");
+  untrusted.name = "secret";
+  assert.doesNotMatch(createErrorReport(untrusted, {
+    platform: "secret", osVersion: "secret", appVersion: "secret",
+  }, undefined, "gallery_load_failed"), /secret|redact/i);
+});

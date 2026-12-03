@@ -235,21 +235,30 @@ const MediaPage = React.memo(function MediaPage({ item, index, width, height, to
   const activeIndex = React.useContext(ActiveIndexContext);
   const isActive = activeIndex === index;
   const isVideo = item.mediaType === "video";
+  const [imageFailed, setImageFailed] = React.useState(false);
   const videoHeight = Math.max(height - bottomBarHeight - topInset, 1);
 
   return (
     <View style={{ width, height }}>
-      {isVideo ? (
+      {!isActive ? null : isVideo ? (
         <View style={[styles.mediaContainer, { paddingTop: topInset, paddingBottom: bottomBarHeight }]}>
-          <VideoPlayer asset={item} width={width} height={videoHeight} isActive={isActive} />
+          <VideoPlayer asset={item} width={width} height={videoHeight} />
         </View>
       ) : (
         <View style={styles.mediaContainer}>
-          <Image
-            source={{ uri: item.uri }}
-            style={styles.fullImage}
-            contentFit="contain"
-          />
+          {imageFailed ? (
+            <Text style={styles.errorText}>This photo preview couldn’t load.</Text>
+          ) : (
+            <Image
+              source={item.uri}
+              style={styles.fullImage}
+              contentFit="contain"
+              cachePolicy="disk"
+              allowDownscaling
+              enforceEarlyResizing
+              onError={() => setImageFailed(true)}
+            />
+          )}
         </View>
       )}
     </View>
@@ -260,12 +269,10 @@ function VideoPlayer({
   asset,
   width,
   height,
-  isActive,
 }: {
   asset: MediaAssetInfo;
   width: number;
   height: number;
-  isActive: boolean;
 }) {
   const [videoUri, setVideoUri] = React.useState<string | null>(null);
 
@@ -301,7 +308,6 @@ function VideoPlayer({
       uri={videoUri}
       width={width}
       height={height}
-      isActive={isActive}
     />
   );
 }
@@ -310,38 +316,30 @@ function ActiveVideoPlayer({
   uri,
   width,
   height,
-  isActive,
 }: {
   uri: string;
   width: number;
   height: number;
-  isActive: boolean;
 }) {
   const source = React.useMemo(() => ({ uri }), [uri]);
   const player = useVideoPlayer(source);
-  const isActiveRef = React.useRef(isActive);
+  const [failed, setFailed] = React.useState(player.status === "error");
 
   React.useEffect(() => {
-    isActiveRef.current = isActive;
-    if (!isActive) {
-      player.pause();
-    } else if (player.status === "readyToPlay") {
-      player.play();
-    }
-  }, [isActive, player]);
-
-  React.useEffect(() => {
-    const subscription = player.addListener("statusChange", ({ status }) => {
-      if (status === "readyToPlay" && isActiveRef.current) {
-        player.play();
-      }
-    });
+    const update = (status: typeof player.status) => {
+      if (status === "error") setFailed(true);
+      if (status === "readyToPlay") player.play();
+    };
+    const subscription = player.addListener("statusChange", ({ status }) => update(status));
+    update(player.status);
     return () => subscription.remove();
   }, [player]);
 
-  if (!isActive) {
+  if (failed) {
     return (
-      <View style={{ width, height }} />
+      <View style={styles.videoLoading}>
+        <Text style={styles.errorText}>This video couldn’t load. If it’s in iCloud, check your connection and reopen it.</Text>
+      </View>
     );
   }
 

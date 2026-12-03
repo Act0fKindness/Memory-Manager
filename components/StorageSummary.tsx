@@ -38,10 +38,10 @@ export default function StorageSummary({
     <View style={styles.container}>
       <View style={styles.mainStat}>
         <Text style={styles.totalSize}>
-          {totalSize > 0 ? formatFileSize(totalSize) : "Calculating..."}
+          {totalSize > 0 ? formatFileSize(totalSize) : "—"}
         </Text>
         <Text style={styles.totalLabel}>
-          {totalSize > 0 ? "total storage used" : "computing file sizes"}
+          {totalSize > 0 ? "estimated size of loaded items" : "no loaded items to estimate"}
         </Text>
       </View>
 
@@ -65,10 +65,10 @@ export default function StorageSummary({
                   <Ionicons name={item.icon} size={16} color={isActive ? Colors.white : item.activeColor} />
                 </View>
                 <Text style={[styles.statValue, isActive && styles.statValueActive]}>
-                  {counts[item.key]}
+                  {activeFilter === "all" || isActive ? counts[item.key] : "—"}
                 </Text>
                 <Text style={[styles.statLabel, isActive && styles.statLabelActive]}>
-                  {item.label}
+                  {item.label} loaded
                 </Text>
               </Pressable>
             </React.Fragment>
