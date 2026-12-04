@@ -54,7 +54,7 @@ export default function MediaThumbnail({
         pressed && styles.pressed,
       ]}
       accessibilityRole="button"
-      accessibilityLabel={isVideo && !selectMode ? `Play video, ${asset.filename}` : asset.filename}
+      accessibilityLabel={isVideo && !selectMode ? `Open video preview, ${asset.filename}` : asset.filename}
       accessibilityState={selectMode ? { selected: isSelected } : undefined}
       testID={`media-thumbnail-${asset.id}`}
     >
@@ -87,7 +87,6 @@ export default function MediaThumbnail({
 
       {isVideo && (
         <View style={styles.videoBadge}>
-          <Ionicons name="play" size={10} color={Colors.white} />
           <Text style={styles.durationText}>
             {formatDuration(asset.duration)}
           </Text>
@@ -99,14 +98,6 @@ export default function MediaThumbnail({
           {asset.fileSize > 0 ? formatFileSize(asset.fileSize) : "..."}
         </Text>
       </View>
-
-      {isVideo && !selectMode && (
-        <View style={styles.playOverlay} pointerEvents="none" accessible={false}>
-          <View style={styles.playCircle}>
-            <Ionicons name="play" size={19} color={Colors.white} />
-          </View>
-        </View>
-      )}
 
       {selectMode && (
         <View style={styles.selectOverlay}>
@@ -175,20 +166,6 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
     fontSize: 9,
     color: Colors.white,
-  },
-  playOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  playCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingLeft: 2,
-    backgroundColor: "rgba(0,0,0,0.72)",
   },
   selectOverlay: {
     position: "absolute",

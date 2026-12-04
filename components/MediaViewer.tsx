@@ -266,61 +266,87 @@ const MediaPage = React.memo(function MediaPage({ item, index, width, height, to
 });
 
 function VideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
+  const [state, setState] = React.useState<GalleryVideoState | "preview">("preview");
   const [attempt, setAttempt] = React.useState(0);
-  return (
-    <ActiveVideoPlayer
-      key={`${asset.id}:${asset.uri}:${attempt}`}
-      uri={asset.uri}
-      width={width}
-      height={height}
-      onRetry={() => setAttempt((current) => current + 1)}
-    />
-  );
-}
-
-function ActiveVideoPlayer({ uri, width, height, onRetry }: {
-  uri: string;
-  width: number;
-  height: number;
-  onRetry: () => void;
-}) {
-  const player = useVideoPlayer(null);
-  const [state, setState] = React.useState<GalleryVideoState>("loading");
-
-  React.useEffect(() => openGalleryVideo(player, uri, setState), [player, uri]);
+  const startPlayback = () => {
+    setAttempt((current) => current + 1);
+    setState("loading");
+  };
 
   return (
     <View style={{ width, height }}>
-      {state !== "failed" && (
-        <VideoView
-          player={player}
-          style={StyleSheet.absoluteFill}
-          contentFit="contain"
-          nativeControls={state === "ready"}
+      {(state === "loading" || state === "ready") && (
+        <ActiveVideoPlayer
+          key={attempt}
+          uri={asset.uri}
+          ready={state === "ready"}
+          onState={setState}
         />
       )}
       {state !== "ready" && (
-        <View style={styles.videoLoading}>
-          {state === "loading" ? (
-            <>
-              <ActivityIndicator size="large" color={Colors.primary} />
-              <Text style={styles.errorText} accessibilityLiveRegion="polite">
-                {Platform.OS === "ios" ? "Opening video from Photos…" : "Opening video…"}
-              </Text>
-            </>
-          ) : (
-            <>
-              <Text style={styles.errorText} accessibilityLiveRegion="polite">
-                This video couldn’t be opened. If it’s stored in iCloud, check your connection and try again.
-              </Text>
-              <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retryButton} testID="retry-video">
-                <Text style={styles.retryLabel}>Try again</Text>
+        <>
+          <View style={styles.videoPosterFallback} pointerEvents="none">
+            <Ionicons name="videocam-outline" size={58} color={Colors.textMuted} />
+          </View>
+          <Image
+            source={asset.uri}
+            style={StyleSheet.absoluteFill}
+            contentFit="contain"
+            cachePolicy="disk"
+            allowDownscaling
+            enforceEarlyResizing
+            autoplay={false}
+            accessible={false}
+          />
+          <View style={[styles.videoOverlay, state !== "preview" && styles.videoOverlayDimmed]}>
+            {state === "preview" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Play video"
+                onPress={startPlayback}
+                style={styles.videoPlayButton}
+                testID="play-video"
+              >
+                <Ionicons name="play" size={30} color={Colors.white} />
               </Pressable>
-            </>
-          )}
-        </View>
+            ) : state === "loading" ? (
+              <>
+                <ActivityIndicator size="large" color={Colors.primary} />
+                <Text style={styles.videoStatusText} accessibilityLiveRegion="polite">
+                  {Platform.OS === "ios" ? "Opening video from Photos…" : "Opening video…"}
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={styles.videoStatusText} accessibilityLiveRegion="polite">
+                  This video couldn’t be opened. If it’s stored in iCloud, check your connection and try again.
+                </Text>
+                <Pressable accessibilityRole="button" onPress={startPlayback} style={styles.retryButton} testID="retry-video">
+                  <Text style={styles.retryLabel}>Try again</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+        </>
       )}
     </View>
+  );
+}
+
+function ActiveVideoPlayer({ uri, ready, onState }: {
+  uri: string;
+  ready: boolean;
+  onState: (state: GalleryVideoState) => void;
+}) {
+  const player = useVideoPlayer(null);
+  React.useEffect(() => openGalleryVideo(player, uri, onState), [player, uri, onState]);
+  return (
+    <VideoView
+      player={player}
+      style={[StyleSheet.absoluteFill, !ready && styles.loadingVideo]}
+      contentFit="contain"
+      nativeControls={ready}
+    />
   );
 }
 
@@ -339,13 +365,37 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%",
   },
-  videoLoading: {
+  videoPosterFallback: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: "#000",
+    backgroundColor: Colors.background,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  loadingVideo: { opacity: 0 },
+  videoOverlay: {
+    ...StyleSheet.absoluteFillObject,
     paddingHorizontal: 24,
     justifyContent: "center",
     alignItems: "center",
     gap: 12,
+  },
+  videoOverlayDimmed: { backgroundColor: "rgba(0,0,0,0.65)" },
+  videoPlayButton: {
+    width: 70,
+    height: 70,
+    borderRadius: 35,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.75)",
+    backgroundColor: "rgba(0,0,0,0.7)",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingLeft: 3,
+  },
+  videoStatusText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 14,
+    color: Colors.white,
+    textAlign: "center",
   },
   retryButton: {
     minHeight: 44,
