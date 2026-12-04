@@ -15,7 +15,7 @@ import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import * as MediaLibrary from "expo-media-library";
+import { openGalleryVideo, type GalleryVideoState } from "@/lib/gallery-video";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { MediaAssetInfo, formatFileSize, formatDuration, CompressionPreset } from "@/lib/media";
@@ -129,7 +129,7 @@ export default function MediaViewer({ assets, initialIndex, onClose, onDelete, o
           })}
           onScroll={handleSwipePosition}
           scrollEventThrottle={16}
-          removeClippedSubviews
+          removeClippedSubviews={Platform.OS === "android"}
           maxToRenderPerBatch={3}
           windowSize={3}
         />
@@ -265,91 +265,62 @@ const MediaPage = React.memo(function MediaPage({ item, index, width, height, to
   );
 });
 
-function VideoPlayer({
-  asset,
-  width,
-  height,
-}: {
-  asset: MediaAssetInfo;
-  width: number;
-  height: number;
-}) {
-  const [videoUri, setVideoUri] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        const info = await MediaLibrary.getAssetInfoAsync(asset.id, {
-          shouldDownloadFromNetwork: true,
-        });
-        const assetInfo = info as any;
-        const uri = assetInfo.localUri || assetInfo.uri || asset.uri;
-        if (mounted) setVideoUri(uri);
-      } catch {
-        if (mounted) setVideoUri(asset.uri);
-      }
-    })();
-    return () => {
-      mounted = false;
-    };
-  }, [asset.id, asset.uri]);
-
-  if (!videoUri) {
-    return (
-      <View style={styles.videoLoading}>
-        <ActivityIndicator size="large" color={Colors.primary} />
-      </View>
-    );
-  }
-
+function VideoPlayer({ asset, width, height }: { asset: MediaAssetInfo; width: number; height: number }) {
+  const [attempt, setAttempt] = React.useState(0);
   return (
     <ActiveVideoPlayer
-      uri={videoUri}
+      key={`${asset.id}:${asset.uri}:${attempt}`}
+      uri={asset.uri}
       width={width}
       height={height}
+      onRetry={() => setAttempt((current) => current + 1)}
     />
   );
 }
 
-function ActiveVideoPlayer({
-  uri,
-  width,
-  height,
-}: {
+function ActiveVideoPlayer({ uri, width, height, onRetry }: {
   uri: string;
   width: number;
   height: number;
+  onRetry: () => void;
 }) {
-  const source = React.useMemo(() => ({ uri }), [uri]);
-  const player = useVideoPlayer(source);
-  const [failed, setFailed] = React.useState(player.status === "error");
+  const player = useVideoPlayer(null);
+  const [state, setState] = React.useState<GalleryVideoState>("loading");
 
-  React.useEffect(() => {
-    const update = (status: typeof player.status) => {
-      if (status === "error") setFailed(true);
-      if (status === "readyToPlay") player.play();
-    };
-    const subscription = player.addListener("statusChange", ({ status }) => update(status));
-    update(player.status);
-    return () => subscription.remove();
-  }, [player]);
-
-  if (failed) {
-    return (
-      <View style={styles.videoLoading}>
-        <Text style={styles.errorText}>This video couldn’t load. If it’s in iCloud, check your connection and reopen it.</Text>
-      </View>
-    );
-  }
+  React.useEffect(() => openGalleryVideo(player, uri, setState), [player, uri]);
 
   return (
-    <VideoView
-      player={player}
-      style={{ width, height }}
-      contentFit="contain"
-      nativeControls={true}
-    />
+    <View style={{ width, height }}>
+      {state !== "failed" && (
+        <VideoView
+          player={player}
+          style={StyleSheet.absoluteFill}
+          contentFit="contain"
+          nativeControls={state === "ready"}
+        />
+      )}
+      {state !== "ready" && (
+        <View style={styles.videoLoading}>
+          {state === "loading" ? (
+            <>
+              <ActivityIndicator size="large" color={Colors.primary} />
+              <Text style={styles.errorText} accessibilityLiveRegion="polite">
+                {Platform.OS === "ios" ? "Opening video from Photos…" : "Opening video…"}
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text style={styles.errorText} accessibilityLiveRegion="polite">
+                This video couldn’t be opened. If it’s stored in iCloud, check your connection and try again.
+              </Text>
+              <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retryButton} testID="retry-video">
+                <Text style={styles.retryLabel}>Try again</Text>
+              </Pressable>
+            </>
+          )}
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -369,20 +340,26 @@ const styles = StyleSheet.create({
     height: "100%",
   },
   videoLoading: {
-    flex: 1,
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "#000",
+    paddingHorizontal: 24,
     justifyContent: "center",
     alignItems: "center",
     gap: 12,
   },
-  playOverlayCenter: {
-    position: "absolute",
+  retryButton: {
+    minHeight: 44,
     justifyContent: "center",
-    alignItems: "center",
+    paddingHorizontal: 16,
+    backgroundColor: Colors.surfaceLight,
+    borderRadius: 12,
   },
+  retryLabel: { color: Colors.text, fontFamily: "Inter_600SemiBold" },
   errorText: {
     fontFamily: "Inter_500Medium",
     fontSize: 14,
     color: Colors.textSecondary,
+    textAlign: "center",
   },
   bottomBar: {
     position: "absolute",
